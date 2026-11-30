@@ -999,7 +999,7 @@ export class IdleAnimSystem
 		if (all && this.smoke && this.smokeLife)
 		{
 			for (let i = 0; i < this.smokeLife.length; i++) { this.smokeLife[i] = 0; this.smokePos[i * 3 + 1] = -1e4; }
-			((this.smoke.geometry as THREE.BufferGeometry).attributes.position as THREE.BufferAttribute).needsUpdate = true;
+			(this.smoke.geometry as THREE.BufferGeometry).attributes.position.needsUpdate = true;
 			this.smoke.visible = false;
 		}
 		if (all) this.propsOwner = null;
@@ -1120,7 +1120,7 @@ export class IdleAnimSystem
 				Vv[j] *= damp; Vv[j + 2] *= damp; Vv[j + 1] = Vv[j + 1] * damp + 0.18 * dt;
 				Pp[j] += Vv[j] * dt; Pp[j + 1] += Vv[j + 1] * dt; Pp[j + 2] += Vv[j + 2] * dt;
 			}
-			((this.smoke.geometry as THREE.BufferGeometry).attributes.position as THREE.BufferAttribute).needsUpdate = true;
+			(this.smoke.geometry as THREE.BufferGeometry).attributes.position.needsUpdate = true;
 			if (alive === 0) this.smoke.visible = false;
 		}
 		// rock roll

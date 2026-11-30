@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import * as CANNON from 'cannon';
-import { Vehicle } from './Vehicle';
-import * as Utils from '../core/FunctionLibrary';
-import { VehicleSeat } from './VehicleSeat';
-import { Side } from '../enums/Side';
+import { Vehicle } from '../../../vehicles/Vehicle';
+import * as Utils from '../../../core/FunctionLibrary';
+import { VehicleSeat } from '../../../vehicles/VehicleSeat';
+import { Side } from '../../../enums/Side';
 
 export class VehicleDoor
 {
