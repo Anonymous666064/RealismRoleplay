@@ -13,6 +13,7 @@ import { RealismCtx, instMat } from './RealismContext';
 import { GeoAccum, Frame, box, boxC, cyl, cylX, cylZ } from './RealismGeometry';
 import { AssetInstancer, AssetPart, partsFrom } from './RealismAssets';
 import { IUpdatable } from '../interfaces/IUpdatable';
+import { JunctionPoles } from './RealismPoles';   // [I]
 
 const METAL = [0.3, 0.31, 0.33], DARK = [0.12, 0.12, 0.13], YELLOWP = [0.85, 0.7, 0.1];
 
@@ -281,32 +282,29 @@ export function buildStreet(ctx: RealismCtx, inst: AssetInstancer): TrafficSigna
 	}
 	// intersections
 	const signals = new TrafficSignals(ctx);
+	const poles = new JunctionPoles(data);   // [I] corner placement against the real ribbons + pads, validated
 	for (let i = 0; i < data.intersections.length; i++)
 	{
 		const J = data.intersections[i];
 		for (let k = 0; k < J.arms.length; k++)
 		{
 			const arm: any = J.arms[k];
-			const dx = arm.dx, dz = arm.dz;
-			const rx = dz, rz = -dx;                       // driver's right for traffic coming in
-			const ry = Math.atan2(dx, dz);                 // faces the approaching traffic
 			if (J.control === 'signal' && city.trafficLights && ctx.preset.trafficLights)
 			{
-				const px = J.x + dx * (J.crossHW + 1.6) + rx * (arm.hw + 1.0);
-				const pz = J.z + dz * (J.crossHW + 1.6) + rz * (arm.hw + 1.0);
-				const py = data.heightAt(px, pz);
+				const pp = poles.place(J, arm, 'signal');
+				const py = data.heightAt(pp.x, pp.z);
 				const v = arm.hw > 5 ? 1 : 0;
-				placeProp(ctx, inst, 'trafficLight', px, py, pz, ry, v);
-				signals.addApproach(px, py, pz, ry, v, arm.group, J.phase);
+				placeProp(ctx, inst, 'trafficLight', pp.x, py, pp.z, pp.ry, v);
+				signals.addApproach(pp.x, py, pp.z, pp.ry, v, arm.group, J.phase);
 			}
 			else if (J.control === 'stop' && city.stopSigns && arm.stop)
 			{
-				const px = J.x + dx * (J.crossHW + 1.3) + rx * (arm.hw + 0.7);
-				const pz = J.z + dz * (J.crossHW + 1.3) + rz * (arm.hw + 0.7);
-				placeProp(ctx, inst, 'stopSign', px, data.heightAt(px, pz), pz, ry);
+				const pp = poles.place(J, arm, 'stop');
+				placeProp(ctx, inst, 'stopSign', pp.x, data.heightAt(pp.x, pp.z), pp.z, pp.ry);
 			}
 		}
 	}
+	poles.report();
 	signals.build();
 	return signals;
 }

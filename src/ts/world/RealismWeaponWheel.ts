@@ -1,7 +1,7 @@
 /*
  * RealismWeaponWheel.ts
  * ---------------------
- * The 5-slot radial weapon wheel (HTML/CSS, opened with Tab, picked with the mouse pointer)
+ * The radial weapon wheel (up to 9 slots [B]) (HTML/CSS, opened with Tab, picked with the mouse pointer)
  * and the weapon HUD (ammo bottom-right, crosshair, hit marker, short messages).
  *
  * The wheel is a full-screen overlay, so clicks never reach the game canvas while it is open.
@@ -24,6 +24,9 @@ const ICONS: { [k: string]: string } = {
 	smg: '<path d="M8 10h6v4h6v-5h30v5h4v3H40l-2 2v8h-5v-8h-4l-3 7h-6l2-7h-6l-2 3H8z" fill="#fff"/>',
 	shotgun: '<path d="M2 15l14-3h8v-2h38v3H40v3H26l-4 3v4l-9 3-2-3 5-3v-2l-3-1z" fill="#fff"/>',
 	rifle: '<path d="M3 12h16l2-2h22v-3h5v3h13v3H50v3h-6l-1 2 2 8h-5l-2-7h-4l-2 6h-5l2-6h-4l-2-2H3z" fill="#fff"/>',
+	// [B] taser (body + lightning) and handcuffs (two rings)
+	taser: '<path d="M14 9h28l4 3v6H28l-2 2v8h-7l1-10h-6z" fill="#ffd54a"/><path d="M50 8l-4 7h5l-6 9 2-7h-4l3-9z" fill="#fff"/>',
+	cuffs: '<circle cx="21" cy="17" r="8" stroke="#fff" stroke-width="3" fill="none"/><circle cx="43" cy="17" r="8" stroke="#fff" stroke-width="3" fill="none"/><path d="M29 17h6" stroke="#fff" stroke-width="3"/>',
 };
 
 let styleAdded = false;
@@ -86,13 +89,11 @@ export class WeaponWheel
 			const center = document.createElement('div');
 			center.className = 'rw-center';
 			root.appendChild(center);
-			for (let i = 0; i < 5; i++)
+			for (let i = 0; i < 9; i++)   // [B] up to 9 slots, laid out in refresh() for the slots in use
 			{
 				const s = document.createElement('div');
 				s.className = 'rw-slot';
-				const a = -Math.PI / 2 + (i / 5) * Math.PI * 2;
-				s.style.left = Math.round(Math.cos(a) * this.radius) + 'px';
-				s.style.top = Math.round(Math.sin(a) * this.radius) + 'px';
+				s.style.display = 'none';
 				ring.appendChild(s);
 				this.slotEls.push(s);
 			}
@@ -131,7 +132,8 @@ export class WeaponWheel
 			// angle clockwise from the top, 0..2pi
 			let a = Math.atan2(dy, dx) + Math.PI / 2;
 			if (a < 0) a += Math.PI * 2;
-			idx = Math.floor((a + Math.PI / 5) / (Math.PI * 2 / 5)) % 5;
+			const n = Math.max(1, Math.min(9, this.slots ? this.slots.length : 5));   // [B] any number of slots
+			idx = Math.floor((a + Math.PI / n) / (Math.PI * 2 / n)) % n;
 		}
 		this.setHover(idx);
 	}
@@ -165,10 +167,15 @@ export class WeaponWheel
 	private refresh(): void
 	{
 		if (this.root === null) return;
+		const n = Math.max(1, Math.min(this.slotEls.length, this.slots.length));   // [B] ring layout for n slots
+		const rad = n > 5 ? this.radius + (n - 5) * 14 : this.radius;
 		for (let i = 0; i < this.slotEls.length; i++)
 		{
 			const s = this.slotEls[i], d = this.slots[i];
 			if (!d) { s.style.display = 'none'; continue; }
+			const ang = -Math.PI / 2 + (i / n) * Math.PI * 2;
+			s.style.left = Math.round(Math.cos(ang) * rad) + 'px';
+			s.style.top = Math.round(Math.sin(ang) * rad) + 'px';
 			s.style.display = 'block';
 			s.className = 'rw-slot' + (i === this.current ? ' rw-cur' : '') + (i === this.hover ? ' rw-hov' : '') + (d.empty ? ' rw-empty' : '');
 			s.innerHTML = '<span class="rw-k">' + (i + 1) + '</span><svg viewBox="0 0 64 32">' + (ICONS[d.icon] || ICONS.pistol) + '</svg>' +

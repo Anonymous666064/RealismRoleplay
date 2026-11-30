@@ -18,7 +18,9 @@
 import * as THREE from 'three';
 import { Building } from './RealismMapData';
 import { RealismCtx, chunkKey, RENDER_CHUNK, DETAIL_CHUNK, addMesh } from './RealismContext';
-import { AccumSet, GeoAccum, Frame, box, boxC, cyl, wallPieces, Opening, hash01 } from './RealismGeometry';
+import { AccumSet, GeoAccum, Frame, box, boxC, cyl, wallPieces, Opening, hash01, GEO_AUDIT } from './RealismGeometry';
+import { securityBars } from './RealismHoodClutter';   // [K]
+import { JOINT, houseLayout, windowClear, baseboard, bathFinish, HouseLayout } from './RealismInteriorKit';   // [K]
 import { STYLES, StyleDef, signTexture } from './RealismMaterials';
 import { ruleMatches, placeBuildingModel } from './RealismAssets';
 
@@ -34,6 +36,7 @@ export interface Room
 	h: number;                 // clear height
 	doors: number[][];         // local [x, z] door centres on the room edge (keep clear)
 	windows?: number[][];      // local [x, z] of windows on outer walls (keep tall furniture away)
+	tiled?: boolean;           // [K] bathroom finish (tiles) applied
 }
 
 export interface InteriorPlan
@@ -92,6 +95,11 @@ function wallFaces(o: WallOpts): void
 		ops.push({ u0: op.u0 - o.u0, u1: op.u1 - o.u0, v0: op.v0, v1: op.v1 });
 	}
 	const pieces = ops.length ? wallPieces(len, h, ops) : [{ u0: 0, u1: len, v0: 0, v1: h }];
+	if (GEO_AUDIT.sink && o.facing < 0) for (let i = 0; i < ops.length; i++)   // [K] wall audit: report real openings
+	{
+		const op = ops[i], a = sp(o.s, o.u0 + Math.max(0, op.u0), o.inset), b = sp(o.s, o.u0 + Math.min(len, op.u1), o.inset), ya = o.y0 + Math.max(0, op.v0), yb = o.y0 + Math.min(h, op.v1);
+		GEO_AUDIT.sink([o.f.p(a[0], ya, a[1]), o.f.p(b[0], ya, b[1]), o.f.p(b[0], yb, b[1]), o.f.p(a[0], yb, a[1])], 'outer');
+	}
 	const n = o.f.n(o.s.nx * o.facing, 0, o.s.nz * o.facing);
 	const vb = o.vBase === undefined ? o.y0 : o.vBase;
 	for (let i = 0; i < pieces.length; i++)
@@ -139,7 +147,7 @@ function wallPhysics(ctx: RealismCtx, b: Building, f: Frame, s: Side, T: number,
 }
 
 /** A thin interior partition along local X (at z) or along local Z (at x), both faces + physics. */
-function partition(ctx: RealismCtx, acc: GeoAccum, b: Building, f: Frame, alongX: boolean, at: number, from: number, to: number, y0: number, y1: number, doors: number[], col: number[], doorW: number): void
+function partition(ctx: RealismCtx, acc: GeoAccum, b: Building, f: Frame, alongX: boolean, at: number, from: number, to: number, y0: number, y1: number, doors: number[], col: number[], doorW: number, e0 = JOINT, e1 = JOINT): void
 {
 	const T = 0.12, dh = Math.min(2.1, y1 - y0 - 0.15);
 	const len = to - from;
@@ -152,11 +160,14 @@ function partition(ctx: RealismCtx, acc: GeoAccum, b: Building, f: Frame, alongX
 	{
 		const pc = pieces[i];
 		const u0 = from + pc.u0, u1 = from + pc.u1, ya = y0 + pc.v0, yb = y0 + pc.v1;
+		// [K] faces run into the walls / floor / ceiling they butt against (sealed joints); physics keeps the true extents
+		const fu0 = pc.u0 < 0.001 ? u0 - e0 : u0, fu1 = pc.u1 > len - 0.001 ? u1 + e1 : u1;
+		const fya = pc.v0 < 0.001 ? ya - 0.005 : ya, fyb = pc.v1 > y1 - y0 - 0.001 ? yb + JOINT : yb;
 		for (let side = -1; side <= 1; side += 2)
 		{
 			const off = at + side * T / 2;
-			if (alongX) acc.face([f.p(u0, ya, off), f.p(u1, ya, off), f.p(u1, yb, off), f.p(u0, yb, off)], f.n(0, 0, side), Z, col);
-			else acc.face([f.p(off, ya, u0), f.p(off, ya, u1), f.p(off, yb, u1), f.p(off, yb, u0)], f.n(side, 0, 0), Z, col);
+			if (alongX) acc.face([f.p(fu0, fya, off), f.p(fu1, fya, off), f.p(fu1, fyb, off), f.p(fu0, fyb, off)], f.n(0, 0, side), Z, col);
+			else acc.face([f.p(off, fya, fu0), f.p(off, fya, fu1), f.p(off, fyb, fu1), f.p(off, fyb, fu0)], f.n(side, 0, 0), Z, col);
 		}
 		const cm = (u0 + u1) / 2, hl = (u1 - u0) / 2, hy = (yb - ya) / 2;
 		const w = alongX ? f.p(cm, (ya + yb) / 2, at) : f.p(at, (ya + yb) / 2, cm);
@@ -238,7 +249,7 @@ export class BuildingBuilder
 	private set = new AccumSet();
 	public plans: InteriorPlan[] = [];
 	private signBatches: { [key: string]: { tex: THREE.Texture, acc: GeoAccum } } = {};
-	public stats = { shells: 0, enterable: 0, houses: 0, windows: 0, replaced: 0 };
+	public stats = { shells: 0, enterable: 0, houses: 0, windows: 0, replaced: 0, barredWindows: 0 };   // [K] barredWindows
 
 	constructor(ctx: RealismCtx)
 	{
@@ -270,6 +281,7 @@ export class BuildingBuilder
 			if (chunk !== lastChunk && lastChunk !== '') this.flush(false);
 			lastChunk = chunk;
 			if ((b.custom === 'prison' && b.role === 'tower') || (b.custom === 'lookout' && b.role === 'mast') || b.custom === 'hotel' || b.custom === 'club') continue;  // built by RealismLandmarks / RealismClubs
+			if ((b as any).rrStation || b.custom === 'mhome') continue;   // [D] stations, [G] mountain homes (RealismMountainHomes.ts); renovated police / sheriff station (RealismPoliceStation.ts)
 			// user replacement models
 			const rules = b.custom ? [] : (b.kind === 'house' ? cfg.house.models : cfg.city.buildingModels);
 			let replaced = false;
@@ -378,6 +390,7 @@ export class BuildingBuilder
 		const winOps: Opening[][] = [[], [], [], []];       // visual holes (enterable) / panels
 		const doorsLocal: number[][] = [];                  // door centres for the room planner
 		let frontDoorU = b.w / 2;
+		let lay: HouseLayout = null;   // [K] house room plan, worked out before any opening is cut
 		const doorW = isHouse ? 1.05 : (hangar ? Math.min(26, b.w * 0.5) : (b.kind === 'warehouse' || b.sub === 'fire' || b.sub === 'mechanic' ? Math.min(5, b.w * 0.4) : Math.min(2.2, b.w * 0.3)));
 		if (enter && doorH > 1.6)
 		{
@@ -385,9 +398,10 @@ export class BuildingBuilder
 			if (isHouse && floors === 2) frontDoorU = Math.max(frontDoorU, T + 1.0 + 0.4 + doorW / 2 + 0.3);
 			doorOps[0].push({ u0: frontDoorU - doorW / 2, u1: frontDoorU + doorW / 2, v0: floorY - y0 - 0.02, v1: floorY - y0 + doorH });
 			doorsLocal.push([-b.w / 2 + frontDoorU, b.d / 2]);
+			if (isHouse) lay = houseLayout(b.w, b.d, T, floors, doorW, b.w / 2 - b.w * 0.35);
 			if (isHouse && b.d >= 8)
 			{
-				const bu = b.w * 0.35;
+				const bu = lay && !isNaN(lay.backDoorX) ? b.w / 2 - lay.backDoorX : b.w * 0.35;
 				doorOps[2].push({ u0: bu - 0.5, u1: bu + 0.5, v0: floorY - y0 - 0.02, v1: floorY - y0 + doorH });
 				doorsLocal.push([b.w / 2 - bu, -b.d / 2]);
 			}
@@ -409,9 +423,17 @@ export class BuildingBuilder
 					const step = len / n;
 					for (let k = 0; k < n; k++)
 					{
-						const u = step * (k + 0.5);
+						let u = step * (k + 0.5);
 						const ww = Math.min(1.3, step - 0.8);
 						if (ww < 0.6) continue;
+						if (lay && !windowClear(lay, fl, si, u, ww))
+						{
+							// slide it off the partition / stair flight, else drop it
+							let moved = false;
+							const lim = (step - ww) / 2 - 0.05;
+							for (let dk = 1; dk * 0.05 <= lim && !moved; dk++) for (const sg of [1, -1]) if (!moved && windowClear(lay, fl, si, u + sg * dk * 0.05, ww)) { u += sg * dk * 0.05; moved = true; }
+							if (!moved) continue;
+						}
 						let clash = false;
 						for (let d = 0; d < doorOps[si].length; d++) if (fl === 0 && u + ww / 2 > doorOps[si][d].u0 - 0.35 && u - ww / 2 < doorOps[si][d].u1 + 0.35) clash = true;
 						if (clash) continue;
@@ -466,7 +488,7 @@ export class BuildingBuilder
 			const floorTint = isHouse ? (rnd(2) < 0.5 ? [0.78, 0.6, 0.42] : [0.66, 0.5, 0.36]) : (b.kind === 'warehouse' || b.sub === 'mechanic' || b.sub === 'fire' ? [0.6, 0.6, 0.6] : [0.82, 0.8, 0.76]);
 			const dirt = hood ? 0.75 + cond * 0.25 : 1;
 			// floor
-			flatRect(floorAcc, f, ix0, iz0, ix1, iz1, floorY, true, mul(floorTint, dirt), 0.25);
+			flatRect(floorAcc, f, ix0 - JOINT, iz0 - JOINT, ix1 + JOINT, iz1 + JOINT, floorY, true, mul(floorTint, dirt), 0.25);   // [K] runs under the walls
 			ctx.bphys.box(b.x, (y0 + floorY) / 2, b.z, b.w / 2, Math.max(0.05, (floorY - y0) / 2), b.d / 2, b.rot);
 			// inner faces of outer walls, per storey
 			const storeys: number[][] = floors === 2 && isHouse ? [[floorY, floorY + 2.8], [floorY + 3.0, interiorTop]] : [[floorY, ceil1]];
@@ -477,15 +499,20 @@ export class BuildingBuilder
 				{
 					const sy0 = storeys[k][0], sy1 = storeys[k][1];
 					const holes = doorOps[si].concat(winOps[si]).map((o) => ({ u0: o.u0, u1: o.u1, v0: o.v0 - (sy0 - y0), v1: o.v1 - (sy0 - y0) }));
-					wallFaces({ acc: inner, f: f, s: s, inset: T, facing: -1, u0: T, u1: s.len - T, y0: sy0, y1: sy1, openings: holes, color: mul(wallCol, dirt) });
-					// baseboard
-					if (isHouse) wallFaces({ acc: det, f: f, s: s, inset: T - 0.015, facing: -1, u0: T, u1: s.len - T, y0: sy0, y1: sy0 + 0.1, openings: holes, color: [0.95, 0.95, 0.93] });
+					wallFaces({ acc: inner, f: f, s: s, inset: T, facing: -1, u0: T - JOINT, u1: s.len - T + JOINT, y0: sy0, y1: sy1, openings: holes, color: mul(wallCol, dirt) });   // [K] corners overlap
+					// baseboard: 12 mm proud of the wall (it used to sit 15 mm inside it), cut at doorways
+					if (isHouse)
+					{
+						const pa = sp(s, T, T), pb = sp(s, s.len - T, T);
+						const dU = holes.filter((o) => o.v0 < 0.1).map((o) => [o.u0 - T, o.u1 - T]);
+						baseboard(det, f, pa[0], pa[1], pb[0], pb[1], -s.nx, -s.nz, sy0, dU, [0.95, 0.95, 0.93]);
+					}
 				}
 				// slab edge between storeys
-				if (storeys.length === 2) wallFaces({ acc: inner, f: f, s: s, inset: T, facing: -1, u0: T, u1: s.len - T, y0: floorY + 2.8, y1: floorY + 3.0, openings: [], color: [0.85, 0.85, 0.83] });
+				if (storeys.length === 2) wallFaces({ acc: inner, f: f, s: s, inset: T, facing: -1, u0: T - JOINT, u1: s.len - T + JOINT, y0: floorY + 2.8, y1: floorY + 3.0, openings: [], color: [0.85, 0.85, 0.83] });
 			}
 			// ceilings
-			flatRect(inner, f, ix0, iz0, ix1, iz1, ceil1, false, [0.93, 0.93, 0.91]);
+			if (storeys.length === 1) flatRect(inner, f, ix0 - JOINT, iz0 - JOINT, ix1 + JOINT, iz1 + JOINT, ceil1, false, [0.93, 0.93, 0.91]);   // [K] (two storeys: the slab carries it)
 			if (storeys.length === 1)
 			{
 				// solid from the ceiling up to the roof
@@ -493,7 +520,7 @@ export class BuildingBuilder
 			}
 			else
 			{
-				flatRect(inner, f, ix0, iz0, ix1, iz1, interiorTop, false, [0.93, 0.93, 0.91]);
+				flatRect(inner, f, ix0 - JOINT, iz0 - JOINT, ix1 + JOINT, iz1 + JOINT, interiorTop, false, [0.93, 0.93, 0.91]);
 				if (y1 - interiorTop > 0.05) ctx.bphys.box(b.x, (interiorTop + y1) / 2, b.z, b.w / 2, (y1 - interiorTop) / 2, b.d / 2, b.rot);
 			}
 			if (b.roof === 'gable')
@@ -502,7 +529,7 @@ export class BuildingBuilder
 				ctx.bphys.box(b.x, y1 + extra / 2, b.z, b.w / 2 * 0.8, extra / 2, b.d / 2 * 0.8, b.rot);
 			}
 			// rooms
-			if (isHouse) this.houseRooms(b, f, rooms, floors, floorY, ceil1, interiorTop, T, frontDoorU, doorW, inner, floorAcc, wallCol, floorTint, dirt, doorsLocal);
+			if (isHouse) this.houseRooms(b, f, rooms, floors, floorY, ceil1, interiorTop, T, frontDoorU, doorW, inner, floorAcc, wallCol, floorTint, dirt, doorsLocal, lay || houseLayout(b.w, b.d, T, floors, doorW, 99));
 			else this.cityRooms(b, f, rooms, floorY, ceil1, T, frontDoorU, inner, wallCol, doorsLocal);
 			// windows into rooms (for furniture placement)
 			const winLocal: number[][] = [];
@@ -515,6 +542,13 @@ export class BuildingBuilder
 			for (let r = 0; r < rooms.length; r++)
 			{
 				rooms[r].windows = winLocal.filter((w) => Math.abs(w[2] - rooms[r].y) < 0.5).map((w) => [w[0], w[1]]);
+				// [K] bathrooms: tiled floor + wainscot, cut around doors and windows
+				if (rooms[r].type === 'bath')
+				{
+					const R0 = rooms[r];
+					bathFinish(det, f, R0.x0, R0.x1, R0.z0, R0.z1, R0.y, R0.doors, R0.windows, rnd(60 + r), hood ? 0.8 + cond * 0.15 : 1);
+					R0.tiled = true;
+				}
 				// ceiling light
 				const cx = (rooms[r].x0 + rooms[r].x1) / 2, cz = (rooms[r].z0 + rooms[r].z1) / 2;
 				const wp = f.p(cx, rooms[r].y + rooms[r].h - 0.25, cz);
@@ -538,6 +572,7 @@ export class BuildingBuilder
 			const broken = hood && !boarded && rnd(40 + k) < 0.25 * (1 - cond) * 2;
 			const see = enter && (wl.floor === 0 || floors === 2);
 			this.window(f, s, wl.u, y0 + wl.v0, y0 + wl.v1, wl.w, see, boarded, broken, hood, T, det, glassA, plain);
+			if (hood && !boarded && wl.floor === 0 && rnd(60 + k) < 0.5 + (1 - cond) * 0.3) { securityBars(f, s.ax, s.az, s.dx, s.dz, s.nx, s.nz, wl.u, y0 + wl.v0, y0 + wl.v1, wl.w, det); this.stats.barredWindows++; }   // [K] barred ground-floor windows in the hoods
 			this.stats.windows++;
 		}
 
@@ -564,8 +599,9 @@ export class BuildingBuilder
 					box(det, f, p[0] - 0.05, ya, p[1] - T * 0.6, p[0] + 0.05, yb, p[1] + 0.03, [0.18, 0.18, 0.2]);
 				}
 				const pa = sp(s, o.u0, 0), pb = sp(s, o.u1, 0);
-				box(det, f, pa[0], ya - 0.08, pa[1] - T * 0.6, pb[0], ya, pb[1] + 0.05, [0.18, 0.18, 0.2]);
-				box(det, f, pa[0], yb, pa[1] - T * 0.6, pb[0], yb + 0.08, pb[1] + 0.03, [0.18, 0.18, 0.2]);
+				// [K] sill / head overlap the reveal by 1 cm (their faces were coplanar with the jamb faces)
+				box(det, f, pa[0], ya - 0.08, pa[1] - T * 0.6, pb[0], ya + 0.01, pb[1] + 0.05, [0.18, 0.18, 0.2]);
+				box(det, f, pa[0], yb - 0.01, pa[1] - T * 0.6, pb[0], yb + 0.08, pb[1] + 0.03, [0.18, 0.18, 0.2]);
 			}
 		}
 
@@ -628,7 +664,7 @@ export class BuildingBuilder
 		// frame: four bars standing proud of the wall
 		const bar = (ua: number, ub: number, y0: number, y1: number) =>
 		{
-			const a = sp(s, ua, -out), b2 = sp(s, ub, 0.02);
+			const a = sp(s, ua, -out), b2 = sp(s, ub, 0);   // [K] stops on the wall face: it ran 2 cm into the reveal, coplanar with the jambs
 			const xs = [a[0], b2[0]].sort((m, n) => m - n), zs = [a[1], b2[1]].sort((m, n) => m - n);
 			box(det, f, xs[0], y0, zs[0], xs[1], y1, zs[1], frameC);
 		};
@@ -684,28 +720,27 @@ export class BuildingBuilder
 
 	// -----------------------------------------------------------------------
 
-	private houseRooms(b: Building, f: Frame, rooms: Room[], floors: number, floorY: number, ceil1: number, top: number, T: number, frontDoorU: number, doorW: number, inner: GeoAccum, floorAcc: GeoAccum, wallCol: number[], floorTint: number[], dirt: number, doorsLocal: number[][]): void
+	private houseRooms(b: Building, f: Frame, rooms: Room[], floors: number, floorY: number, ceil1: number, top: number, T: number, frontDoorU: number, doorW: number, inner: GeoAccum, floorAcc: GeoAccum, wallCol: number[], floorTint: number[], dirt: number, doorsLocal: number[][], L: HouseLayout): void
 	{
 		const ctx = this.ctx;
 		const ix0 = -b.w / 2 + T, ix1 = b.w / 2 - T, iz0 = -b.d / 2 + T, iz1 = b.d / 2 - T;
-		const zSplit = iz1 - Math.max(3.6, (iz1 - iz0) * 0.55);
+		const zSplit = L.zSplit;   // [K] from houseLayout (back rooms deep enough for a bathroom)
 		const col = mul(wallCol, dirt);
 		const h1 = ceil1 - floorY;
 		const backDoorX = doorsLocal.length > 1 ? doorsLocal[1][0] : 99;
 		if (floors === 1)
 		{
-			const wide = ix1 - ix0 >= 10.5;
-			const xa = ix0 + (ix1 - ix0) * (wide ? 0.42 : 0.5);
-			const xb = wide ? xa + 2.4 : xa;
-			const dK = (ix0 + xa) / 2, dB = wide ? (xa + xb) / 2 : -99, dR = (xb + ix1) / 2;
-			const doorsZ = wide ? [dK, dB, dR] : [dK, dR];
+			// [K] kitchen | bathroom | bedroom along the back (narrow houses used to have the toilet in the bedroom)
+			const xa = L.xa, xb = L.xb, dK = L.dK, dB = L.dB, dR = L.dR;
+			const doorsZ = [dK, dB, dR];
 			partition(ctx, inner, b, f, true, zSplit, ix0, ix1, floorY, ceil1, doorsZ, col, 0.95);
-			partition(ctx, inner, b, f, false, xa, iz0, zSplit, floorY, ceil1, [], col, 0.95);
-			if (wide) partition(ctx, inner, b, f, false, xb, iz0, zSplit, floorY, ceil1, [], col, 0.95);
+			partition(ctx, inner, b, f, false, xa, iz0, zSplit, floorY, ceil1, [], col, 0.95, JOINT, 0);
+			partition(ctx, inner, b, f, false, xb, iz0, zSplit, floorY, ceil1, [], col, 0.95, JOINT, 0);
+			const bd = (x0: number, x1: number) => backDoorX > x0 && backDoorX < x1 ? [[backDoorX, iz0]] : [];
 			rooms.push({ type: 'living', x0: ix0, x1: ix1, z0: zSplit + 0.06, z1: iz1, y: floorY, h: h1, doors: [[-b.w / 2 + frontDoorU, iz1]].concat(doorsZ.map((x) => [x, zSplit])) });
-			rooms.push({ type: 'kitchen', x0: ix0, x1: xa - 0.06, z0: iz0, z1: zSplit - 0.06, y: floorY, h: h1, doors: [[dK, zSplit], [backDoorX, iz0]] });
-			if (wide) rooms.push({ type: 'bath', x0: xa + 0.06, x1: xb - 0.06, z0: iz0, z1: zSplit - 0.06, y: floorY, h: h1, doors: [[dB, zSplit], [backDoorX, iz0]] });
-			rooms.push({ type: wide ? 'bedroom' : 'bedroom_bath', x0: xb + 0.06, x1: ix1, z0: iz0, z1: zSplit - 0.06, y: floorY, h: h1, doors: [[dR, zSplit], [backDoorX, iz0]] });
+			rooms.push({ type: 'kitchen', x0: ix0, x1: xa - 0.06, z0: iz0, z1: zSplit - 0.06, y: floorY, h: h1, doors: [[dK, zSplit]].concat(bd(ix0, xa)) });
+			rooms.push({ type: 'bath', x0: xa + 0.06, x1: xb - 0.06, z0: iz0, z1: zSplit - 0.06, y: floorY, h: h1, doors: [[dB, zSplit]].concat(bd(xa, xb)) });
+			rooms.push({ type: 'bedroom', x0: xb + 0.06, x1: ix1, z0: iz0, z1: zSplit - 0.06, y: floorY, h: h1, doors: [[dR, zSplit]].concat(bd(xb, ix1)) });
 			return;
 		}
 		// ----- two storeys -----
@@ -735,8 +770,10 @@ export class BuildingBuilder
 		const slab = (x0: number, z0: number, x1: number, z1: number) =>
 		{
 			if (x1 - x0 < 0.05 || z1 - z0 < 0.05) return;
-			flatRect(floorAcc, f, x0, z0, x1, z1, y2, true, mul(floorTint, dirt), 0.25);
-			flatRect(inner, f, x0, z0, x1, z1, ceil1, false, [0.93, 0.93, 0.91]);
+			// [K] edges against the outer walls run under them (sealed); stairwell edges stay exact
+			const ex0 = x0 - (x0 <= ix0 + 1e-4 ? JOINT : 0), ex1 = x1 + (x1 >= ix1 - 1e-4 ? JOINT : 0), ez0 = z0 - (z0 <= iz0 + 1e-4 ? JOINT : 0), ez1 = z1 + (z1 >= iz1 - 1e-4 ? JOINT : 0);
+			flatRect(floorAcc, f, ex0, ez0, ex1, ez1, y2, true, mul(floorTint, dirt), 0.25);
+			flatRect(inner, f, ex0, ez0, ex1, ez1, ceil1, false, [0.93, 0.93, 0.91]);
 			const c = f.p((x0 + x1) / 2, (ceil1 + y2) / 2, (z0 + z1) / 2);
 			ctx.bphys.box(c[0], c[1], c[2], (x1 - x0) / 2, (y2 - ceil1) / 2, (z1 - z0) / 2, b.rot);
 		};
@@ -747,15 +784,14 @@ export class BuildingBuilder
 		box(this.acc('plain', b.x, b.z, true), f, sx1, y2, zTop, sx1 + 0.05, y2 + 0.95, zBottom, [0.35, 0.25, 0.18]);
 		// upstairs layout
 		const h2 = top - y2;
-		const hallX = sx1 + 1.1;
-		const xb = Math.min(ix0 + 2.6, ix1 - 3);
-		partition(ctx, inner, b, f, false, hallX, zSplit, iz1, y2, top, [(zSplit + iz1) / 2], col, 0.95);
-		const dBath = (ix0 + xb) / 2, dBed2 = (Math.max(xb, hallX) + ix1) / 2;
-		partition(ctx, inner, b, f, true, zSplit, ix0, ix1, y2, top, [Math.min(dBath, hallX - 0.6), dBed2], col, 0.95);
-		partition(ctx, inner, b, f, false, xb, iz0, zSplit, y2, top, [], col, 0.95);
-		rooms.push({ type: 'hall', x0: ix0, x1: hallX - 0.06, z0: zSplit + 0.06, z1: iz1, y: y2, h: h2, doors: [[sx0, zTop], [hallX, (zSplit + iz1) / 2]] });
-		rooms.push({ type: 'bedroom', x0: hallX + 0.06, x1: ix1, z0: zSplit + 0.06, z1: iz1, y: y2, h: h2, doors: [[hallX, (zSplit + iz1) / 2], [dBed2, zSplit]] });
-		rooms.push({ type: 'bath', x0: ix0, x1: xb - 0.06, z0: iz0, z1: zSplit - 0.06, y: y2, h: h2, doors: [[Math.min(dBath, hallX - 0.6), zSplit]] });
+		// [K] the landing reaches past the bathroom, so the back bedroom opens off it (it opened into the front bedroom)
+		const hallX = L.hallX, xb = L.xbUp, dBath = L.dBath, dBed2 = L.dBed2, dHall = (zSplit + iz1) / 2;
+		partition(ctx, inner, b, f, false, hallX, zSplit, iz1, y2, top, [dHall], col, 0.95, 0, JOINT);
+		partition(ctx, inner, b, f, true, zSplit, ix0, ix1, y2, top, [dBath, dBed2], col, 0.95);
+		partition(ctx, inner, b, f, false, xb, iz0, zSplit, y2, top, [], col, 0.95, JOINT, 0);
+		rooms.push({ type: 'hall', x0: ix0, x1: hallX - 0.06, z0: zSplit + 0.06, z1: iz1, y: y2, h: h2, doors: [[sx0, zTop], [hallX, dHall], [dBath, zSplit]].concat(dBed2 < hallX ? [[dBed2, zSplit]] : []) });
+		rooms.push({ type: 'bedroom', x0: hallX + 0.06, x1: ix1, z0: zSplit + 0.06, z1: iz1, y: y2, h: h2, doors: [[hallX, dHall]].concat(dBed2 > hallX ? [[dBed2, zSplit]] : []) });
+		rooms.push({ type: 'bath', x0: ix0, x1: xb - 0.06, z0: iz0, z1: zSplit - 0.06, y: y2, h: h2, doors: [[dBath, zSplit]] });
 		rooms.push({ type: 'bedroom', x0: xb + 0.06, x1: ix1, z0: iz0, z1: zSplit - 0.06, y: y2, h: h2, doors: [[dBed2, zSplit]] });
 	}
 

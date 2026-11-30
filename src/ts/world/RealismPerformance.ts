@@ -11,6 +11,9 @@
  *  - Water: 'shader' uses Sketchbook's animated ocean, 'simple' a flat material (much cheaper).
  *  - Resolution, shadows, FXAA, fog and the camera far plane follow the preset.
  *  - Optional "Realism Graphics" panel in the top-right menu to switch preset live.
+ *  - [E] OptimizationManager (RealismOptimizer.ts): hysteresis, interior rules, actor / LOD ticks,
+ *    physics chunks, shadow throttling, memory sweeps, frame budget, F3 overlay, world.realismPerf.
+ *    The governor is the frame-time FrameGovernor (RealismOptimizerCore.ts) with cooldowns.
  */
 
 import * as THREE from 'three';
@@ -18,6 +21,9 @@ import { IUpdatable } from '../interfaces/IUpdatable';
 import { RealismCtx, gpuOnly } from './RealismContext';
 import { resolvePreset, PerformancePreset } from './RealismConfig';
 import { applyBrightness } from './RealismMaterials';
+import { OptimizationManager } from './RealismOptimizer';
+import { FrameGovernor, steppedPreset } from './RealismOptimizerCore';
+import { isMobileEnv, readDeviceEnv } from '../ui/RealismInputCore';
 
 export interface WaterSet { meshes: THREE.Mesh[]; shaderMats: THREE.Material[]; oceans: IUpdatable[]; simple: THREE.Material; }
 
@@ -44,22 +50,31 @@ export class RealismPerformance implements IUpdatable
 	public fps = 60;
 	public drawCalls = 0;
 	public triangles = 0;
-	private lowFor = 0;
-	private highFor = 0;
-	private level = 0;              // 0 = preset as chosen, each step lowers quality a bit
 	private base: PerformancePreset;
+	/** [E] culling helpers, LOD, physics chunks, memory, frame budget (RealismOptimizer.ts). */
+	public opt: OptimizationManager;
+	private governor: FrameGovernor;
+	private nowSec = 0;
 	private hud: HTMLElement = null;
 
 	constructor(ctx: RealismCtx, water: WaterSet, trafficSignals: any)
 	{
 		this.ctx = ctx;
+		if (typeof console !== 'undefined') console.log('[Realism] build v52');
 		this.water = water;
 		this.trafficSignals = trafficSignals;
 		this.base = Object.assign({}, ctx.preset);
+		this.opt = new OptimizationManager(ctx);
+		this.governor = new FrameGovernor(this.opt.settings.governor);
+		this.opt.perfInfo = () => this.info();
+		ctx.world.registerUpdatable(this.opt);
+		this.exposeApi();
 		this.apply(ctx.preset);
 		if (ctx.cfg.performance.showPanel) this.panel();
 		this.makeHud();
 	}
+
+	private mobile: boolean = null;
 
 	/** Applies a preset (also used by the panel). */
 	public apply(p: PerformancePreset): void
@@ -68,7 +83,14 @@ export class RealismPerformance implements IUpdatable
 		ctx.preset = p;
 		// resolution
 		const dpr = typeof window !== 'undefined' && window.devicePixelRatio ? window.devicePixelRatio : 1;
-		const ratio = Math.max(0.5, Math.min(dpr, p.pixelRatio));
+		let ratio = Math.max(0.5, Math.min(dpr, p.pixelRatio));
+		// [AF] phones / tablets: never above performance.mobilePixelRatioCap (default 1.25), whatever the preset says
+		if (this.mobile === null) this.mobile = isMobileEnv(readDeviceEnv());
+		if (this.mobile)
+		{
+			const cap = Number((ctx.cfg.performance as any).mobilePixelRatioCap);
+			ratio = Math.min(ratio, isFinite(cap) && cap >= 0.5 ? cap : 1.25);
+		}
 		if (world.renderer && Math.abs(world.renderer.getPixelRatio() - ratio) > 0.01)
 		{
 			world.renderer.setPixelRatio(ratio);
@@ -145,7 +167,7 @@ export class RealismPerformance implements IUpdatable
 	public getBase(): PerformancePreset { return Object.assign({}, this.base); }
 
 	/** How many steps the FPS governor is below the chosen settings (0 = none). */
-	public get autoLevel(): number { return this.level; }
+	public get autoLevel(): number { return this.governor.level; }
 
 	/** Switches to a preset ('auto' | 'low' | 'medium' | 'high' | 'ultra'): preset + realism-config.js overrides, slider changes dropped. */
 	public setPreset(name: string): PerformancePreset
@@ -158,8 +180,10 @@ export class RealismPerformance implements IUpdatable
 		perf.preset = name;
 		this.ctx.presetName = r.name;
 		this.base = Object.assign({}, r.p);
+		this.opt.reloadSettings();
+		this.governor.cfg = this.opt.settings.governor;
 		this.resetGovernor();
-		this.apply(this.stepped());
+		this.applyLevel();
 		return this.getBase();
 	}
 
@@ -168,7 +192,7 @@ export class RealismPerformance implements IUpdatable
 	{
 		for (const k in v) if (v.hasOwnProperty(k) && v[k] !== undefined) (this.base as any)[k] = v[k];
 		this.resetGovernor();
-		this.apply(this.stepped());
+		this.applyLevel();
 	}
 
 	public setBrightness(v: number): void
@@ -183,8 +207,8 @@ export class RealismPerformance implements IUpdatable
 	public setAdaptive(on: boolean): void
 	{
 		this.ctx.cfg.performance.adaptive = on;
-		if (!on && this.level > 0) { this.level = 0; this.apply(this.stepped()); }
 		this.resetGovernor();
+		this.applyLevel();
 	}
 
 	public setShowFps(on: boolean): void
@@ -194,7 +218,15 @@ export class RealismPerformance implements IUpdatable
 		if (this.hud) this.hud.style.display = on ? 'block' : 'none';
 	}
 
-	private resetGovernor(): void { this.level = 0; this.lowFor = 0; this.highFor = 0; }
+	private resetGovernor(): void { this.governor.reset(0); }
+
+	/** Applies the chosen settings lowered by the governor's level, plus its extras (NPC density, LOD rings, shadow rate). */
+	private applyLevel(): void
+	{
+		const r = steppedPreset(this.base, this.governor.level);
+		this.opt.setExtras(r.x);
+		this.apply(r.p);
+	}
 
 	public update(timeStep: number, unscaledTimeStep: number): void
 	{
@@ -223,14 +255,14 @@ export class RealismPerformance implements IUpdatable
 			building: p.buildingDistance,
 			detail: p.detailDistance,
 			street: Math.max(p.detailDistance * 1.8, 180),
-			interior: p.interiors ? p.interiorDistance : -1,
+			interior: p.interiors ? this.opt.interiorLimit(p.interiorDistance) : -1,
 			tree: p.treeDistance,
 		};
 		let vis = 0, hid = 0;
 		const list = this.ctx.cull.entries;
 		const perf: any = this.ctx.cfg.performance;
 		const unloadOn = perf.unloadFar !== false;
-		const margin = typeof perf.unloadMargin === 'number' ? Math.max(0, perf.unloadMargin) : 80;
+		const margin = this.opt.unloadMargin(typeof perf.unloadMargin === 'number' ? Math.max(0, perf.unloadMargin) : 80);
 		if (unloadOn) this.registerUnloadEntries();
 		for (let i = 0; i < list.length; i++)
 		{
@@ -240,7 +272,8 @@ export class RealismPerformance implements IUpdatable
 			if (L === undefined) continue;
 			const dx = e.x - cx, dz = e.z - cz;
 			const d = Math.sqrt(dx * dx + dz * dz) - e.r;
-			const show = L >= 0 && d < L;
+			// [E] hysteresis (no popping at the edge); interiors you are in / next to always show
+			const show = e.cat === 'interior' ? this.opt.interiorVisible(e.obj.visible, d, L) : this.opt.visible(e.obj.visible, d, L);
 			if (e.obj.visible !== show) e.obj.visible = show;
 			if (show) vis++; else hid++;
 			if (unloadOn)
@@ -253,7 +286,7 @@ export class RealismPerformance implements IUpdatable
 		let drawnInterior = 0;
 		for (let i = 0; i < this.ctx.dynamic.length; i++)
 		{
-			this.ctx.dynamic[i].refresh(cx, cz, p.interiors ? p.interiorDistance : -1);
+			this.ctx.dynamic[i].refresh(cx, cz, p.interiors ? this.opt.interiorLimit(p.interiorDistance) : -1);
 			drawnInterior += this.ctx.dynamic[i].drawnInterior;
 		}
 		vis += drawnInterior;
@@ -346,54 +379,86 @@ export class RealismPerformance implements IUpdatable
 		this.stats.lightsUsed = used;
 	}
 
-	/** Real frame time from the wall clock (the game's own timestep is clamped / scaled). */
+	/** Real frame time from the wall clock (the game's own timestep is clamped / scaled). Feeds the [E] FrameGovernor. */
 	private measure(): void
 	{
 		const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
 		if (this.lastNow === 0) { this.lastNow = now; return; }
 		const ms = now - this.lastNow;
 		this.lastNow = now;
-		if (ms > 1000) return;   // tab was hidden
-		this.frames++;
-		this.fpsAcc += ms;
-		if (this.fpsAcc < 1000) return;
-		this.fps = this.frames * 1000 / this.fpsAcc;
-		this.frames = 0; this.fpsAcc = 0;
-		this.govern();
-		if (this.hud)
-		{
-			this.hud.textContent = Math.round(this.fps) + ' FPS | ' + this.ctx.presetName + (this.level ? ' (auto -' + this.level + ')' : '') + ' | ' + this.drawCalls + ' draws | ' + Math.round(this.triangles / 1000) + 'k tris | Realism v14';
-		}
-	}
-
-	/** Keeps the game at targetFps: steps quality down after 2 slow seconds, back up after 6 fast ones. */
-	private govern(): void
-	{
+		this.nowSec = now / 1000;
 		const cfg = this.ctx.cfg.performance;
-		if (!cfg.adaptive) return;
-		const target = cfg.targetFps || 30;
-		if (this.fps < target - 2) { this.lowFor++; this.highFor = 0; }
-		else if (this.fps > target * 1.6) { this.highFor++; this.lowFor = 0; }
-		else { this.lowFor = 0; this.highFor = 0; }
-		if (this.lowFor >= 2 && this.level < 8) { this.level++; this.lowFor = 0; this.apply(this.stepped()); }
-		else if (this.highFor >= 6 && this.level > 0) { this.level--; this.highFor = 0; this.apply(this.stepped()); }
+		const w: any = this.ctx.world;
+		this.opt.noteFrame(ms, cfg.targetFps || 30);
+		// paused menu, opaque start screen, hidden tab: those frames say nothing about the game's speed
+		const hidden = typeof document !== 'undefined' && (document as any).hidden === true;
+		if (w.realismPaused === true || w.realismSkipRender || hidden) { this.governor.discard(); return; }
+		const work = ((w.logicDelta || 0) + (w.renderDelta || 0)) * 1000;
+		const before = this.governor.level;
+		const step = this.governor.frame(ms, work, this.nowSec, cfg.targetFps || 30, !!cfg.adaptive);
+		if (this.governor.last.fps !== this.fps) this.fps = this.governor.last.fps;
+		if (step !== 0 && this.governor.level !== before) this.applyLevel();
+		if (step !== 0 || ms > 0) this.refreshHud();
 	}
 
-	private stepped(): PerformancePreset
+	private hudAcc = 0;
+
+	private refreshHud(): void
 	{
-		const p: PerformancePreset = Object.assign({}, this.base);
-		const L = this.level;
-		if (L >= 1) p.shadows = false;
-		if (L >= 1) p.fxaa = false;
-		if (L >= 2) p.water = 'simple';
-		if (L >= 2) p.pointLights = Math.min(p.pointLights, 2);
-		if (L >= 3) p.pixelRatio = Math.min(p.pixelRatio, 0.85);
-		if (L >= 4) { p.viewDistance = Math.min(p.viewDistance, 600); p.buildingDistance = Math.min(p.buildingDistance, 600); p.treeDistance = Math.min(p.treeDistance, 320); }
-		if (L >= 5) { p.detailDistance = Math.min(p.detailDistance, 80); p.interiorDistance = Math.min(p.interiorDistance, 24); p.pointLights = 0; }
-		if (L >= 6) p.pixelRatio = Math.min(p.pixelRatio, 0.7);
-		if (L >= 7) { p.viewDistance = Math.min(p.viewDistance, 450); p.buildingDistance = Math.min(p.buildingDistance, 450); p.treeDistance = Math.min(p.treeDistance, 220); }
-		if (L >= 8) p.pixelRatio = 0.55;
-		return p;
+		if (!this.hud) return;
+		const now = this.nowSec;
+		if (now - this.hudAcc < 1) return;
+		this.hudAcc = now;
+		const level = this.governor.level;
+		this.hud.textContent = Math.round(this.fps) + ' FPS | ' + this.ctx.presetName + (level ? ' (auto -' + level + ')' : '') + ' | ' + this.drawCalls + ' draws | ' + Math.round(this.triangles / 1000) + 'k tris | Realism v52';
+	}
+
+	/** [E] numbers for world.realismPerf.stats() and the F3 overlay. */
+	public info(): any
+	{
+		const g = this.governor.last;
+		return {
+			fps: g.fps, avgMs: g.avgMs, p90Ms: g.p90Ms, workMs: g.workMs,
+			preset: this.ctx.presetName, level: this.governor.level, lockedFor: Math.max(0, this.governor.lockedUntil - this.nowSec),
+			pixelRatio: this.ctx.world.renderer ? this.ctx.world.renderer.getPixelRatio() : 1,
+			drawCalls: this.drawCalls, triangles: this.triangles,
+			visibleMeshes: this.stats.visibleMeshes, hiddenMeshes: this.stats.hiddenMeshes, unloadedMeshes: this.stats.unloadedMeshes, lightsUsed: this.stats.lightsUsed,
+		};
+	}
+
+	/** [E] (world as any).realismPerf = { stats(), setPreset(name), debug(on), ... } */
+	private exposeApi(): void
+	{
+		const opt = this.opt;
+		const api = {
+			stats: (): any =>
+			{
+				const o: any = this.info();
+				const s: any = opt.stats;
+				for (const k in s) if (s.hasOwnProperty(k)) o[k] = s[k];
+				o.npcFactor = opt.extras.npcFactor; o.lodScale = opt.extras.lodScale;
+				o.budget = Object.assign({}, opt.budget.stats);
+				o.pressure = opt.pressure;
+				o.optimizer = opt.isEnabled();
+				return o;
+			},
+			/** 'auto' | 'low' | 'medium' | 'high' | 'ultra'. Returns the settings now in use (before the governor). */
+			setPreset: (name: string): PerformancePreset => this.setPreset(name),
+			/** Debug overlay on / off (also F3); no argument returns whether it is on. Saved in localStorage 'realism.perf.debug'. */
+			debug: (on?: boolean): boolean => opt.debug(on),
+			/** Queue work for the per-frame budget. fn returns false to be called again next frame. */
+			schedule: (fn: () => boolean | void, priority?: number, label?: string): void => opt.budget.add(fn, priority || 0, label || ''),
+			/** Milliseconds left in this frame's work budget. */
+			budgetLeft: (): number => opt.budget.left(),
+			/** How many quality steps the governor is below the chosen settings. */
+			level: (): number => this.governor.level,
+			settings: (): any => opt.settings,
+			/** Turn the optimizer (not the presets / light pool) off and on, e.g. to compare. */
+			setEnabled: (on: boolean): void => opt.setEnabled(on),
+			/** Spawners: make sure the static colliders around (x, z) are in the physics world right now. */
+			ensureColliders: (x: number, z: number, radius?: number): number => opt.ensureColliders(x, z, radius),
+		};
+		(this.ctx.world as any).realismPerf = api;
 	}
 
 	private makeHud(): void
@@ -403,7 +468,7 @@ export class RealismPerformance implements IUpdatable
 			if (!this.ctx.cfg.performance.showFps || typeof document === 'undefined' || !document.body || !document.createElement) return;
 			const el = document.createElement('div');
 			el.style.cssText = 'position:fixed;left:8px;top:8px;z-index:9999;font:12px monospace;color:#fff;background:rgba(0,0,0,0.45);padding:3px 7px;border-radius:4px;pointer-events:none';
-			el.textContent = 'Realism v14';
+			el.textContent = 'Realism v52';
 			document.body.appendChild(el);
 			this.hud = el;
 		}
@@ -430,8 +495,10 @@ export class RealismPerformance implements IUpdatable
 				const r = resolvePreset(this.ctx.cfg, v);
 				this.ctx.presetName = r.name;
 				this.base = Object.assign({}, r.p);
-				this.level = 0;
-				this.apply(r.p);
+				this.opt.reloadSettings();
+				this.governor.cfg = this.opt.settings.governor;
+				this.resetGovernor();
+				this.applyLevel();
 				sync();
 			});
 			folder.add(state, 'View_Distance', 250, 1000).step(50).listen().onChange((v: number) => { const p = Object.assign({}, this.ctx.preset); p.viewDistance = v; p.buildingDistance = v; this.apply(p); });

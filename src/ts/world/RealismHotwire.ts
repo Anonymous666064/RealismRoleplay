@@ -11,8 +11,8 @@
  *   - hotwire.maxMisses misses (default 2) = failure. A clean run takes ~5-10 s.
  * The mouse is released through realismSetUIBlocking('hotwire', true) BEFORE exitPointerLock and given
  * back on close. While it runs the car is held with the brakes.
- *   success -> done(true) (the caller makes the car drivable), 'crime' { kind: 'carTheft' } + heat.
- *   failure -> car alarm, 'crime' { kind: 'carTheftFailed' } + heat, NPCs nearby panic, done(false).
+ *   success -> done(true) (the caller makes the car drivable), 'crime' { kind: 'carTheft' }.
+ *   failure -> car alarm, 'crime' { kind: 'carTheftFailed' }, NPCs nearby panic, done(false).
  *   Esc gives up (= failure without the alarm). A second start() while one runs answers done(false).
  *
  * Extras for tests: press(), cancel(), state(), difficulty(car).
@@ -105,17 +105,16 @@ export class Hotwire
 		this.done = null;
 		this.last = { success: success, hits: hits, misses: misses, tier: tier };
 		const pos = car && car.position ? new THREE.Vector3(car.position.x, car.position.y, car.position.z) : null;
-		const H = this.core.cfg.heat;
 		if (success)
 		{
-			this.core.crime('carTheft', pos, H.theft);
+			this.core.crime('carTheft', pos);   // [A] heat removed
 			this.core.toast('Hotwired. Get a respray and lose the VIN before you sell it.');
 		}
 		else
 		{
 			const gaveUp = misses < Math.max(1, Math.round(this.core.cfg.hotwire.maxMisses || 2));
 			if (!gaveUp && this.core.cfg.hotwire.alarmOnFail !== false) this.alarm();
-			this.core.crime('carTheftFailed', pos, H.failedTheft);
+			this.core.crime('carTheftFailed', pos);   // [A] heat removed
 			try { const npcs = (this.core.w as any).realismNPCs; if (npcs && npcs.panic && pos) npcs.panic(pos, 25); } catch (e) { /* ignore */ }
 			this.core.toast(gaveUp ? 'You gave up on the wiring.' : 'The alarm went off!');
 		}

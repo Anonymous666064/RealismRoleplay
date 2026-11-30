@@ -40,6 +40,7 @@ import { deepMerge } from './RealismConfig';
 import { WeaponAudio, ReloadKind } from './RealismAudio';
 import { WeaponWheel, WeaponHud, WheelSlot } from './RealismWeaponWheel';
 import { buildWeaponGeometry, weaponMaterial, loadWeaponModel, buildMuzzleFlash, WeaponModelInfo } from './RealismWeaponModels';
+import { findRig, bindQ, solveTwoBone, worldPos, limbLength } from './RealismBoneIK';   // [B]
 
 const DEG = Math.PI / 180;
 
@@ -71,7 +72,8 @@ export interface WeaponDef
 
 /** Defaults. Everything here can be overridden in realism-config.js -> weapons. */
 export const DEFAULT_WEAPONS: any = {
-        slots: ['fists', 'pistol', 'smg', 'shotgun', 'rifle'],
+        slots: ['fists', 'pistol', 'smg', 'shotgun', 'rifle', 'taser', 'cuffs'],
+        extraSlots: true,          // [B] add taser + cuffs even when your own `slots` list leaves them out (false: don't)
         scale: 0.62,               // weapon size relative to real size for a scale 1 character (about 1.02 m), x player.scale
         handRotation: [-90, 0, 0], // degrees: how the gun sits in the hand when not aiming (barrel along the forearm)
         handOffset: 0.45,          // where the hand is along the forearm bone (bone units)
@@ -88,6 +90,24 @@ export const DEFAULT_WEAPONS: any = {
         smg:     { kind: 'smg',     name: 'SMG',     damage: 17, fireRate: 850, auto: true,  magazine: 30, reserve: 180, reloadTime: 1.8, spread: 3.5, aimSpread: 1.3, range: 70,  recoil: 1.1, pellets: 1, impulse: 40,  flashSize: 0.14 },
         shotgun: { kind: 'shotgun', name: 'Shotgun', damage: 14, fireRate: 70,  auto: false, magazine: 6,  reserve: 36,  reloadTime: 2.6, spread: 6.5, aimSpread: 4.5, range: 35,  recoil: 5.5, pellets: 8, impulse: 35,  flashSize: 0.24 },
         rifle:   { kind: 'rifle',   name: 'Rifle',   damage: 34, fireRate: 600, auto: true,  magazine: 30, reserve: 180, reloadTime: 2.2, spread: 2.8, aimSpread: 0.35, range: 220, recoil: 1.6, pellets: 1, impulse: 90,  flashSize: 0.18 },
+        // [B] taser (RealismTaserCuffs.ts): one cartridge, darts reach `range` m, the target is down for `seconds`
+        taser:   { kind: 'taser',   name: 'Taser X26', damage: 0, fireRate: 40,  auto: false, magazine: 1,  reserve: 12,  reloadTime: 1.6, spread: 1.2, aimSpread: 0.35, range: 9,  recoil: 0.5, pellets: 1, impulse: 0,   flashSize: 0, seconds: 7 },
+        // [B] handcuffs: LMB on a downed / tased / compliant person within `range` m cuffs or uncuffs them; hold E escorts
+        cuffs:   { kind: 'cuffs',   name: 'Handcuffs', damage: 0, fireRate: 90,  auto: false, magazine: 0,  reserve: 0,   reloadTime: 0,   spread: 0,   aimSpread: 0,    range: 2.2, recoil: 0,  pellets: 1, impulse: 0,   flashSize: 0 },
+};
+
+/**
+ * [B] Third person hold per kind: where the grip sits relative to the right shoulder, as fractions of the arm
+ * length: [forward, right, up] while aiming (`aim`) and at the low ready (`hip`), `pitch` = barrel down angle at
+ * the low ready (degrees). Override per weapon: weapons.<id>.hold = { aim: [...], hip: [...], pitch }.
+ */
+export const DEFAULT_HOLD: any = {
+        pistol:  { aim: [0.80, -0.30, -0.02], hip: [0.50, -0.14, -0.42], pitch: 35 },
+        taser:   { aim: [0.80, -0.30, -0.02], hip: [0.50, -0.14, -0.42], pitch: 35 },
+        smg:     { aim: [0.56, -0.14, -0.10], hip: [0.46, -0.06, -0.38], pitch: 25 },
+        shotgun: { aim: [0.40, -0.06, -0.12], hip: [0.44, -0.02, -0.36], pitch: 20 },
+        rifle:   { aim: [0.40, -0.06, -0.12], hip: [0.44, -0.02, -0.36], pitch: 20 },
+        cuffs:   { aim: [0.55, -0.16, -0.30], hip: [0.36, -0.04, -0.55], pitch: 70 },
 };
 
 /**
@@ -97,6 +117,8 @@ export const DEFAULT_WEAPONS: any = {
  */
 export const DEFAULT_VIEWMODEL: any = {
         pistol:  { hip: [0.15, -0.16, 0.40], ads: 0.40 },
+        taser:   { hip: [0.15, -0.16, 0.40], ads: 0.40 },     // [B]
+        cuffs:   { hip: [0.16, -0.22, 0.36], ads: 0.36 },     // [B]
         smg:     { hip: [0.14, -0.17, 0.32], ads: 0.20 },
         shotgun: { hip: [0.14, -0.18, 0.30], ads: 0.12 },
         rifle:   { hip: [0.14, -0.18, 0.30], ads: 0.16 },
@@ -239,8 +261,15 @@ export class WeaponSystem implements IUpdatable
         private readDefs(): void
         {
                 const s = this.settings;
-                let slots: string[] = Array.isArray(s.slots) ? s.slots.slice(0, 5) : DEFAULT_WEAPONS.slots.slice();
+                let slots: string[] = Array.isArray(s.slots) ? s.slots.slice(0, 9) : DEFAULT_WEAPONS.slots.slice();   // [B] up to 9 (keys 1-9)
                 if (slots.length === 0) slots = DEFAULT_WEAPONS.slots.slice();
+                // [B] taser + handcuffs are added to an older slots list too (weapons.extraSlots: false turns that off)
+                if (s.extraSlots !== false)
+                {
+                        const has = (k: string) => slots.some((id) => id === k || (s[id] && s[id].kind === k));
+                        if (!has('taser') && slots.length < 9) slots.push('taser');
+                        if (!has('cuffs') && slots.length < 9) slots.push('cuffs');
+                }
                 for (let i = 0; i < slots.length; i++)
                 {
                         const id = String(slots[i]);
@@ -261,7 +290,16 @@ export class WeaponSystem implements IUpdatable
         }
 
         private get def(): WeaponDef { return this.defs[this.current]; }
-        private isGun(d: WeaponDef): boolean { return d.kind !== 'fists'; }
+        private isGun(d: WeaponDef): boolean { return d.kind !== 'fists' && d.kind !== 'cuffs'; }   // [B] cuffs: held, no ammo
+        /** [B] Something is held in the hand (a model and the arm pose). */
+        private hasModel(d: WeaponDef): boolean { return d.kind !== 'fists'; }
+
+        /** [B] True while `ch` (default: the player) holds a gun / taser / cuffs in the right hand. */
+        public holdsGun(ch?: any): boolean
+        {
+                if (ch && ch !== this.player) return false;
+                return this.root !== undefined && this.root.visible === true && this.hasModel(this.def);
+        }
 
         // -----------------------------------------------------------------------
         // visuals
@@ -356,7 +394,7 @@ export class WeaponSystem implements IUpdatable
         private visualFor(i: number): Visual
         {
                 const d = this.defs[i];
-                if (!this.isGun(d)) return null;
+                if (!this.hasModel(d)) return null;   // [B]
                 let v = this.visuals[d.id];
                 if (v) return v;
                 const built = buildWeaponGeometry(d.kind);
@@ -564,7 +602,7 @@ export class WeaponSystem implements IUpdatable
                         const d = this.defs[i], a = this.ammo[i];
                         const gun = this.isGun(d);
                         out.push({
-                                id: d.id, name: d.name, icon: ['fists', 'pistol', 'smg', 'shotgun', 'rifle'].indexOf(d.kind) >= 0 ? d.kind : 'pistol',
+                                id: d.id, name: d.name, icon: ['fists', 'pistol', 'smg', 'shotgun', 'rifle', 'taser', 'cuffs'].indexOf(d.kind) >= 0 ? d.kind : 'pistol',   // [B] taser, cuffs
                                 ammo: gun ? a.mag + ' / ' + (this.settings.infiniteAmmo ? '\u221e' : a.reserve) : '',
                                 empty: gun && a.mag === 0 && a.reserve === 0 && !this.settings.infiniteAmmo,
                         });
@@ -623,6 +661,48 @@ export class WeaponSystem implements IUpdatable
                 this.hud.message(this.def.name, this.now, 0.9);
         }
 
+        // [AF] touch buttons / gamepad triggers: the same trigger + aim the mouse drives (no pointer lock needed)
+
+        /** Holds / releases the trigger (touch Fire button, gamepad RT). */
+        public setVirtualTrigger(on: boolean): void
+        {
+                if (on && (this.wheel.isOpen || this.blockedByOthers())) return;
+                if (on && !this.triggerHeld) this.triggerPressed = true;
+                this.triggerHeld = on;
+        }
+
+        /** Holds / releases aim (touch Aim button, gamepad LT). */
+        public setVirtualAim(on: boolean): void
+        {
+                if (on && (this.wheel.isOpen || this.blockedByOthers())) return;
+                this.aimHeld = on;
+        }
+
+        /** Next (+1) / previous (-1) weapon (gamepad RB / LB, touch Weapon button). */
+        public cycleWeapon(dir: number): void
+        {
+                const n = this.defs.length;
+                if (n < 2 || this.blockedByOthers() || this.activePlayer() === null) return;
+                this.equip(((this.current + (dir < 0 ? -1 : 1)) % n + n) % n);
+        }
+
+        public isWheelOpen(): boolean { return this.wheel.isOpen; }
+        public wheelHover(): number { return this.wheel.isOpen ? this.wheel.hover : -1; }
+
+        /** Opens the weapon wheel (touch: hold Weapon); it stays open until a slot is picked or it is cancelled. */
+        public openWheelVirtual(): void
+        {
+                if (this.wheel.isOpen || this.blockedByOthers()) return;
+                this.openWheel();
+                this.wheelToggle = true;
+        }
+
+        /** Gamepad stick on the open wheel: point relative to the screen centre (px). */
+        public wheelPoint(dx: number, dy: number): void { if (this.wheel.isOpen) this.wheel.setHoverFromPoint(dx, dy); }
+
+        /** Closes the wheel on the highlighted slot (cancel: keeps the weapon). */
+        public wheelPick(cancel: boolean): void { if (this.wheel.isOpen) this.closeWheel(cancel ? -1 : this.wheel.hover); }
+
         /** Equips by weapon id ('rifle'). */
         public equipById(id: string): void
         {
@@ -680,6 +760,14 @@ export class WeaponSystem implements IUpdatable
                 if (pressed) this.fireCooldown = 0;
                 this.fireCooldown += 60 / d.fireRate;
 
+                // [B] handcuffs: cuff / uncuff the person in front (RealismTaserCuffs.ts)
+                if (d.kind === 'cuffs')
+                {
+                        this.hipTimer = 0.5;
+                        const tc = this.world.realismTaserCuffs;
+                        if (tc && typeof tc.useCuffs === 'function') { const msg = tc.useCuffs(p); if (msg) this.hud.message(msg, this.now, 1.6); }
+                        return;
+                }
                 if (!this.isGun(d)) { this.punch(p); return; }
 
                 const a = this.ammo[this.current];
@@ -695,6 +783,8 @@ export class WeaponSystem implements IUpdatable
                 this.stats.shots++;
                 this.lastShot = this.now;
                 this.hipTimer = 0.7;
+                // [AF] controller vibration (RealismInput.ts; nothing when no gamepad / turned off)
+                try { const rr: any = typeof window !== 'undefined' ? (window as any).RealismRumble : null; if (rr) rr(d.pellets > 1 ? 0.7 : (d.auto ? 0.3 : 0.45), 0.6, d.pellets > 1 ? 140 : 70); } catch (e) { /* ignore */ }
 
                 const aiming = this.zoomBlend > 0.5;
                 const spreadDeg = (aiming ? d.aimSpread : d.spread) + this.bloom;
@@ -707,6 +797,18 @@ export class WeaponSystem implements IUpdatable
 
                 this.tracerCount = 0;
                 const muzzle = this.muzzleWorld();
+                // [B] taser: two darts on wires instead of bullets (RealismTaserCuffs.ts)
+                if (d.kind === 'taser')
+                {
+                        const dir = this.v3.copy(this.camDir);
+                        if (spreadDeg > 0) coneJitter(dir, spreadDeg * DEG, this.q1);
+                        const tc = this.world.realismTaserCuffs;
+                        let hit = false;
+                        if (tc && typeof tc.fireTaser === 'function') hit = tc.fireTaser(p, origin, dir, muzzle, d) === true;
+                        if (hit) this.hud.hitMarker(this.now, false);
+                        this.kick = 0.6;
+                        return;
+                }
                 const combatShots: any[] = [];
                 for (let k = 0; k < d.pellets; k++)
                 {
@@ -829,6 +931,9 @@ export class WeaponSystem implements IUpdatable
                         if (this.hitNormal.lengthSq() < 1e-6) this.hitNormal.copy(dir).negate();
                         this.hitNormal.normalize();
                         const body: any = rr.body;
+                        // [AE] vehicle health (RealismVehicleFire.ts): bullets damage cars and traffic
+                        try { const vd = (window as any).RealismVehicleDamage; if (vd && body && typeof vd.onBullet === 'function') vd.onBullet(body, dmg, this.hitPoint, dir); }
+                        catch (e) { /* never break shooting */ }
                         if (body && body.mass > 0)
                         {
                                 // push loose objects / vehicles
@@ -1113,7 +1218,7 @@ export class WeaponSystem implements IUpdatable
                 if (w.realismPaused === true && this.wheel.isOpen) this.closeWheel(-1);
 
                 const p = this.findPlayer();
-                const active = p !== null && this.onFoot(p);
+                const active = p !== null && this.onFoot(p) && !this.statusBlocked(p);   // [B] cuffed / down: no weapon
                 if (this.player !== null && this.player !== p && this.player.aimDirection !== undefined) this.player.aimDirection = null;
                 this.player = p;
                 this.hud.update(this.now);
@@ -1237,7 +1342,16 @@ export class WeaponSystem implements IUpdatable
                 }
         }
 
-        /** Puts the weapon in the right hand and points the arms at the aim point. */
+        /**
+         * [B] Puts the weapon in the right hand and the support hand on it (third person).
+         *
+         * Why the arms used to jitter / flail: the gun followed the hand bone's animated rotation and the arms were
+         * only blended 70 % towards the pose at the low ready, so every walk / idle cycle (and every clip change,
+         * which snaps the bones to bind pose) shook the gun; the forearm was forced straight; and the holder copied
+         * a world position read before the bones were refreshed. Now the GUN is placed procedurally (from the
+         * shoulder, the aim direction and a per kind hold) and both arms reach it with two bone IK at full weight,
+         * every frame, from fresh world matrices. Nothing feeds back from frame to frame, so nothing oscillates.
+         */
         private updatePose(p: any): void
         {
                 const d = this.def;
@@ -1246,109 +1360,87 @@ export class WeaponSystem implements IUpdatable
                 this.root.visible = vis !== null;
                 if (vis === null) return;
 
-                const arms = this.findArms(p);
                 const ps = this.sizeOf(p);
                 const scale = (Number(this.settings.scale) || 0.62) * ps;
                 this.root.position.set(0, 0, 0);
                 this.root.quaternion.set(0, 0, 0, 1);
                 this.root.scale.set(1, 1, 1);
-                const blend = this.armBlend;
+                const rig = findRig(p);
+                p.updateMatrixWorld(true);
+                const hold = this.holdFor(d);
+                const a = this.armBlend, sb = a * a * (3 - 2 * a);
 
-                if (arms !== null)
-                {
-                        if (blend > 0.001)
-                        {
-                                // Aiming: point right arm at the aim target
-                                this.pointArm(arms.upperR, arms.lowerR, this.aimPoint, blend);
-                        }
-                        else
-                        {
-                                // Realism fix: hip hold — when a weapon is equipped but not aiming, point the
-                                // right arm at a position in front of the chest so the character holds the gun
-                                // at low-ready instead of letting the arm dangle at the idle pose.
-                                this.v1.set(p.position.x, p.position.y + 0.35 * ps, p.position.z).addScaledVector(p.orientation, 0.22 * ps);
-                                this.pointArm(arms.upperR, arms.lowerR, this.v1, 0.7);
-                        }
-
-                        // Realism: recoil arm — when firing (this.kick > 0), add a backward rotation to the
-                        // upper arm so the arm reacts to the recoil. The rotation is around the arm's local
-                        // X axis (which is the shoulder's pitch axis). Procedural, no new animation needed.
-                        if (this.kick > 0.01)
-                        {
-                                const recoilAngle = this.kick * 0.3;  // up to ~17 degrees of backward arm rotation
-                                arms.upperR.rotateX(-recoilAngle);
-                                if (arms.upperL) arms.upperL.rotateX(-recoilAngle * 0.6);  // left arm recoils less
-                                arms.upperR.updateMatrixWorld(true);
-                        }
-
-                        // Realism: use the hand bone if it exists (RightHand / arm_hand.R), otherwise the
-                        // forearm with a fixed offset. The hand bone gives a more accurate "weapon in hand"
-                        // position than a fixed 0.45m down the forearm.
-                        if (arms.handR)
-                        {
-                                arms.handR.getWorldPosition(this.hand);
-                                arms.handR.getWorldQuaternion(this.q1);
-                                // Adjust the hold orientation so the barrel points forward (+Z in weapon space)
-                                this.q1.multiply(this.holdQ);
-                        }
-                        else
-                        {
-                                arms.lowerR.localToWorld(this.hand.set(0, Number(this.settings.handOffset) || 0.45, 0));
-                                arms.lowerR.getWorldQuaternion(this.q1).multiply(this.holdQ);
-                        }
-                }
+                // shoulder + arm length (scale free)
+                const sh = this.pa1;
+                let L = 0.3 * ps;
+                if (rig && rig.ok) { worldPos(rig.upperArmR, sh); L = limbLength(rig.upperArmR, rig.lowerArmR, rig.handR) || L; }
                 else
                 {
-                        // no bones: in front of the chest
-                        this.hand.set(p.position.x, p.position.y + 0.15 * ps, p.position.z).addScaledVector(p.orientation, 0.25 * ps);
-                        this.q1.setFromUnitVectors(this.zAxis, this.v1.set(p.orientation.x, 0, p.orientation.z).normalize());
+                        this.v1.set(p.orientation.x, 0, p.orientation.z).normalize();
+                        sh.set(p.position.x, p.position.y + 0.35 * ps, p.position.z).addScaledVector(this.v2.crossVectors(this.v1, this.up), 0.12 * ps);
                 }
+                // aim basis (camera direction) and low ready basis (body facing)
+                const fA = this.v1.copy(this.camDir).normalize();
+                const rA = this.v2.crossVectors(fA, this.up);
+                if (rA.lengthSq() < 1e-6) rA.set(1, 0, 0);
+                rA.normalize();
+                const uA = this.v3.crossVectors(rA, fA).normalize();
+                const fH = this.sc.set(p.orientation.x, 0, p.orientation.z);
+                if (fH.lengthSq() < 1e-6) fH.set(fA.x, 0, fA.z);
+                fH.normalize();
+                const rH = this.pa3.crossVectors(fH, this.up).normalize();
+                const ha = hold.aim, hh = hold.hip;
+                // grip: low ready -> aimed
+                this.support.copy(sh).addScaledVector(fH, hh[0] * L).addScaledVector(rH, hh[1] * L).addScaledVector(this.up, hh[2] * L);
+                this.hand.copy(sh).addScaledVector(fA, ha[0] * L).addScaledVector(rA, ha[1] * L).addScaledVector(uA, ha[2] * L);
+                this.hand.lerp(this.support, 1 - sb);
+                this.hand.addScaledVector(fA, -0.06 * L * this.kick * (0.4 + 0.6 * sb));      // recoil pushes the hands back
 
-                if (blend > 0.001)
-                {
-                        // aimed orientation: barrel (+Z) towards the aim point
-                        this.m1.lookAt(this.aimPoint, this.hand, this.up);
-                        this.q2.setFromRotationMatrix(this.m1);
-                        this.q1.slerp(this.q2, blend);
-                }
+                // barrel: towards the crosshair when aiming, pitched down at the low ready
+                this.m1.lookAt(this.aimPoint, this.hand, this.up);
+                this.q2.setFromRotationMatrix(this.m1);
+                const pitch = (Number(hold.pitch) || 30) * DEG;
+                this.pa2.copy(fH).multiplyScalar(Math.cos(pitch)).addScaledVector(this.up, -Math.sin(pitch)).add(this.hand);
+                this.m1.lookAt(this.pa2, this.hand, this.up);
+                this.q1.setFromRotationMatrix(this.m1);
+                this.q1.slerp(this.q2, sb);
                 vis.holder.position.copy(this.hand);
                 vis.holder.quaternion.copy(this.q1);
                 vis.holder.scale.setScalar(scale);
 
-                // kick back + reload dip
+                // kick back + reload dip (the model inside the holder)
                 const k = this.kick;
                 vis.kick.position.set(0, 0, -0.045 * k);
                 let rx = -0.18 * k;
+                let reloadT = -1;
                 if (this.reloadTimer > 0 && this.reloadTotal > 0)
                 {
-                        const t = 1 - this.reloadTimer / this.reloadTotal;
-                        rx += Math.sin(t * Math.PI) * 0.7;
-                        vis.kick.rotation.z = Math.sin(t * Math.PI) * 0.4;
+                        reloadT = 1 - this.reloadTimer / this.reloadTotal;
+                        rx += Math.sin(reloadT * Math.PI) * 0.7;
+                        vis.kick.rotation.z = Math.sin(reloadT * Math.PI) * 0.4;
                 }
                 else vis.kick.rotation.z = 0;
                 if (this.equipTimer > 0) rx += this.equipTimer * 2.2;
                 vis.kick.rotation.x = rx;
+                vis.holder.updateMatrixWorld(true);
 
-                // support hand on the gun
-                // Realism fix: when not aiming (blend ≈ 0) but a weapon is equipped, the left
-                // hand still reaches for the foregrip (hip-hold two-handed grip). When aiming,
-                // the left hand goes to the support position along the barrel direction.
-                if (arms !== null && arms.upperL && arms.lowerL)
+                if (rig && rig.ok)
                 {
-                        if (blend > 0.001)
+                        // right hand on the grip, elbow down / out
+                        this.pa2.copy(sh).addScaledVector(this.up, -L).addScaledVector(rH, 0.5 * L).addScaledVector(fH, -0.2 * L);
+                        solveTwoBone(rig.upperArmR, rig.lowerArmR, rig.handR, this.hand, this.pa2, 1);
+                        const bq = bindQ(rig, rig.handR);
+                        if (rig.handR && bq) { rig.handR.quaternion.copy(bq); rig.handR.updateMatrixWorld(true); }
+                        // support hand on the fore grip (pistols: cupping the grip); reload: down to the magazine
+                        if (d.kind !== 'cuffs' && rig.upperArmL && rig.lowerArmL)
                         {
-                                // Aiming: left hand at the support position along the barrel
-                                this.v3.copy(this.aimPoint).sub(this.hand).normalize();
-                                const sp = this.support.copy(this.hand).addScaledVector(this.v3, (vis.info.support + 0.04) * scale);
-                                this.pointArm(arms.upperL, arms.lowerL, sp, blend);
-                        }
-                        else
-                        {
-                                // Hip hold: left hand at the foregrip, forward of the right hand
-                                this.v3.copy(p.orientation).normalize();
-                                const sp = this.support.copy(this.hand).addScaledVector(this.v3, (vis.info.support + 0.04) * scale);
-                                sp.y -= 0.03 * ps;  // slightly lower for a relaxed hip hold
-                                this.pointArm(arms.upperL, arms.lowerL, sp, 0.7);
+                                vis.kick.localToWorld(this.support.set(0, 0, vis.info.support + 0.04));
+                                if (reloadT >= 0) this.support.lerp(this.muzzleW.copy(this.hand).addScaledVector(this.up, -0.35 * L), Math.sin(reloadT * Math.PI));
+                                worldPos(rig.upperArmL, this.pa2);
+                                this.pa2.addScaledVector(this.up, -L).addScaledVector(rH, -0.5 * L).addScaledVector(fH, -0.2 * L);
+                                solveTwoBone(rig.upperArmL, rig.lowerArmL, rig.handL, this.support, this.pa2, 1);
+                                const bl = bindQ(rig, rig.handL);
+                                if (rig.handL && bl) { rig.handL.quaternion.copy(bl); rig.handL.updateMatrixWorld(true); }
                         }
                 }
 
@@ -1357,6 +1449,30 @@ export class WeaponSystem implements IUpdatable
                 this.flash.position.copy(vis.info.muzzle);
                 const fs = Math.max(0.01, Number(d.flashSize) || 0.12);
                 this.flash.scale.set(fs, fs, fs * (0.8 + Math.random() * 0.5));
+        }
+
+        /** [B] A short message in the weapon HUD (taser / cuffs / escort). */
+        public toast(msg: string, seconds: number = 1.6): void { this.hud.message(String(msg || ''), this.now, seconds); }
+
+        /** [B] World position of the held weapon's barrel end (taser wires start here). */
+        public muzzlePoint(out: THREE.Vector3): THREE.Vector3 { return out.copy(this.muzzleWorld()); }
+
+        /** [B] Per weapon hold (DEFAULT_HOLD by kind, weapons.<id>.hold overrides). */
+        private holdFor(d: WeaponDef): { aim: number[]; hip: number[]; pitch: number }
+        {
+                const own: any = (d as any).hold;
+                const base = DEFAULT_HOLD[d.kind] || DEFAULT_HOLD.pistol;
+                if (!own || typeof own !== 'object') return base;
+                const arr = (v: any, def: number[]) => Array.isArray(v) && v.length >= 3 ? [Number(v[0]) || 0, Number(v[1]) || 0, Number(v[2]) || 0] : def;
+                return { aim: arr(own.aim, base.aim), hip: arr(own.hip, base.hip), pitch: own.pitch !== undefined ? Number(own.pitch) || 0 : base.pitch };
+        }
+
+        /** [B] Cuffed or lying on the ground (world.realismStatus): no weapon. */
+        private statusBlocked(p: any): boolean
+        {
+                const rs = this.world.realismStatus;
+                if (!rs) return false;
+                try { return rs.isCuffed(p) === true || rs.isDown(p) === true; } catch (e) { return false; }
         }
 
         /** Size of a character relative to the original boxman (Character.modelScale, 1 when unknown). */
@@ -1475,15 +1591,22 @@ export class WeaponSystem implements IUpdatable
                 vis.kick.rotation.set(-0.12 * this.kick * (1 - 0.5 * a), 0, 0);
                 vis.holder.updateMatrixWorld(true);
 
-                // arms reach for the gun (right hand on the grip, left hand on the fore grip)
-                const arms = this.findArms(p);
-                if (arms !== null)
+                // [B] arms reach for the gun with two bone IK (right hand on the grip, left hand on the fore grip)
+                const rig = findRig(p);
+                if (rig && rig.ok)
                 {
-                        this.pointArm(arms.upperR, arms.lowerR, this.fpGrip, 1);
-                        if (arms.upperL && arms.lowerL)
+                        p.updateMatrixWorld(true);
+                        const L = limbLength(rig.upperArmR, rig.lowerArmR, rig.handR) || 0.3;
+                        const camRight = this.pa3.set(1, 0, 0).applyQuaternion(this.q1);
+                        worldPos(rig.upperArmR, this.pa2);
+                        this.pa2.addScaledVector(this.up, -L).addScaledVector(camRight, 0.5 * L);
+                        solveTwoBone(rig.upperArmR, rig.lowerArmR, rig.handR, this.fpGrip, this.pa2, 1);
+                        if (d.kind !== 'cuffs' && rig.upperArmL && rig.lowerArmL)
                         {
                                 vis.kick.localToWorld(this.support.set(0, 0, vis.info.support + 0.04));
-                                this.pointArm(arms.upperL, arms.lowerL, this.support, 1);
+                                worldPos(rig.upperArmL, this.pa2);
+                                this.pa2.addScaledVector(this.up, -L).addScaledVector(camRight, -0.5 * L);
+                                solveTwoBone(rig.upperArmL, rig.lowerArmL, rig.handL, this.support, this.pa2, 1);
                         }
                 }
 

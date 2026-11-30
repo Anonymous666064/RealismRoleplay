@@ -96,6 +96,8 @@ interface Spot
 	kind: string;             // 'pool' sedan from the pool | 'special' other owned type | 'foreign' claimed world car
 	cache: any;               // 'special': the vehicle kept while it is out of range
 	theft?: boolean;          // the hotwire minigame is running for this car
+	custom?: string;          // [V] realism-vehicles.js id this parked car shows (null = stock sedan)
+	customV?: number;         // manager version custom was picked for
 }
 
 const STORE_KEY = 'realism.ownedCars.v1';
@@ -388,6 +390,18 @@ export class NPCVehicles
 		}
 	}
 
+	/** [V] the custom vehicle a pool spot shows: an owned record's own type, or a stable weighted pick for NPC cars. */
+	private customOf(s: Spot): string
+	{
+		const cv: any = (this.ctx.world as any).realismVehicles;
+		if (!cv) return null;
+		if (s.customV === cv.version) return s.custom;
+		s.customV = cv.version;
+		if (s.rec) s.custom = cv.defs[s.rec.type] && cv.template(s.rec.type) ? s.rec.type : null;
+		else s.custom = cv.pickParked(hash01(s.home * 3.17 + 11.3), hash01(s.home * 5.31 + 2.9));
+		return s.custom;
+	}
+
 	private newCar(): Car
 	{
 		const clone = { scene: this.gltf.scene.clone(true), animations: [] as any[] };
@@ -527,6 +541,8 @@ export class NPCVehicles
 		if (!car) car = this.newCar();
 		const rgb = s.rec && s.rec.rgb ? s.rec.rgb : PALETTE[s.color % PALETTE.length].rgb;
 		paintVehicle(car, rgb);
+		const custom = this.customOf(s);
+		if (custom) { const cv: any = (this.ctx.world as any).realismVehicles; cv.dress(car, custom); }   // [V] same Car, custom body
 		this.applyTuning(car, s.rec);
 		const b: any = car.collision;
 		b.velocity.set(0, 0, 0); b.angularVelocity.set(0, 0, 0);
@@ -556,7 +572,12 @@ export class NPCVehicles
 		try { this.ctx.world.remove(car); } catch (e) { console.warn('[Realism] NPC car remove failed', e); }
 		(car as any).realismSpot = undefined;
 		if (s.kind === 'special') s.cache = car;
-		else this.freeCars.push(car);
+		else
+		{
+			const cv: any = (this.ctx.world as any).realismVehicles;
+			if (cv && ((car as any).realismCustom || (car as any).realismCustomWant)) cv.undress(car);   // the pool keeps stock sedans
+			this.freeCars.push(car);
+		}
 		s.car = null;
 		if (s.owned) this.save();
 		this.drawAcc = 1;
@@ -659,10 +680,13 @@ export class NPCVehicles
 		const rgb = validRgb(info.rgb);
 		const color = rgb ? nearestPalette(rgb) : s.color;
 		const pal = PALETTE[color % PALETTE.length];
-		const type = info.type || 'car';
+		const custom = s.kind === 'pool' ? this.customOf(s) : null;
+		const type = info.type || custom || 'car';
+		const cv: any = (this.ctx.world as any).realismVehicles;
+		const cname = custom && cv && cv.defs[custom] ? cv.defs[custom].name : '';
 		const rec: OwnedCar = {
 			id: newId(), origin: info.origin || s.id, type: type, model: type, color: color, rgb: rgb || pal.rgb.slice(0),
-			x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, stolenAt: Date.now(), name: pal.name + ' sedan',
+			x: 0, y: 0, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, stolenAt: Date.now(), name: cname ? pal.name + ' ' + cname : pal.name + ' sedan',
 		};
 		s.color = color;
 		s.rec = rec;
@@ -1023,12 +1047,22 @@ export class NPCVehicles
 		for (let c = 0; c < PALETTE.length; c++) counts.push(0);
 		let wheels = 0;
 		const R2 = DRAW_RANGE * DRAW_RANGE;
+		const cv: any = (this.ctx.world as any).realismVehicles;
+		if (cv) cv.begin('parked');
+		let custom = 0;
 		for (let i = 0; i < this.spots.length; i++)
 		{
 			const s = this.spots[i];
 			if (s.car || s.kind !== 'pool') continue;
 			const dx = s.pos.x - p.x, dz = s.pos.z - p.z;
 			if (dx * dx + dz * dz > R2) continue;
+			const cid = cv ? this.customOf(s) : null;
+			if (cid)
+			{
+				const f = cv.fleet('parked', cid, CAP);
+				this.tmpM.compose(s.pos, s.quat, this.one);
+				if (f && f.add(this.tmpM, dx * dx + dz * dz)) { custom++; continue; }
+			}
 			const c = s.color % PALETTE.length;
 			if (counts[c] >= CAP) continue;
 			this.tmpM.compose(s.pos, s.quat, this.one);
@@ -1050,8 +1084,11 @@ export class NPCVehicles
 		this.wheelMesh.count = wheels;
 		this.wheelMesh.visible = wheels > 0;
 		this.wheelMesh.instanceMatrix.needsUpdate = true;
-		this.stats.drawn = drawn;
-		this.stats.drawCalls = this.bodyMeshes.filter((m) => m.visible).length + (this.wheelMesh.visible ? 1 : 0) + lightCalls;
+		const customCalls = cv ? cv.commit('parked') : 0;
+		this.stats.drawn = drawn + custom;
+		let bodyCalls = 0;
+		for (let c = 0; c < this.bodyMeshes.length; c++) if (this.bodyMeshes[c].visible) bodyCalls++;
+		this.stats.drawCalls = bodyCalls + (this.wheelMesh.visible ? 1 : 0) + lightCalls + customCalls;
 	}
 
 	private addCollider(s: Spot): void

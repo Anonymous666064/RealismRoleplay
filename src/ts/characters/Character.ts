@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { skinnedRestBounds } from './RealismSkinMeasure';   // [v47] true skinned height (fixes giant picked characters)
 import * as CANNON from 'cannon';
 import * as _ from 'lodash';
 import * as Utils from '../core/FunctionLibrary';
@@ -27,6 +28,9 @@ import { GroundImpactData } from './GroundImpactData';
 import { ClosestObjectFinder } from '../core/ClosestObjectFinder';
 import { Object3D } from 'three';
 import { EntityType } from '../enums/EntityType';
+import { relaxIdleClip } from '../world/RealismIdleAnim'; // [L]
+import { matchRig } from '../characters/RealismRetarget'; // [AA] any rig naming (custom Sketchfab models)
+import { solveSitPose } from '../story/StorySit'; // [AA] seated pose solved per rig
 
 export class Character extends THREE.Object3D implements IWorldEntity
 {
@@ -132,6 +136,8 @@ export class Character extends THREE.Object3D implements IWorldEntity
         public loopAnimRate: number = 1;
         /** Third person camera distance at scale 1 (multiplied by playerScale). */
         public cameraDistanceBase: number = 1.6;
+        /** [Y] Third person camera target height offset (metres) for a picked character's height (RealismCharacters.ts). */
+        public cameraHeightOffset: number = 0;
         /** First person (RealismFirstPerson.ts): while set, the body faces this flat direction at once and strafes. */
         public firstPersonLook: THREE.Vector3 = null;
         private fpMoveDir: THREE.Vector3 = new THREE.Vector3();
@@ -146,6 +152,8 @@ export class Character extends THREE.Object3D implements IWorldEntity
                 const modelBounds = new THREE.Box3().setFromObject(gltf.scene);
                 this.height = modelBounds.max.y - modelBounds.min.y;
                 this.modelBaseMinY = modelBounds.min.y;
+                this.bboxMinY = modelBounds.min.y;
+                this.skinRest = skinnedRestBounds(gltf.scene);   // [v47]
                 this.modelBaseScale = Number.isFinite(this.height) && this.height > 0 ? 1.024 / this.height : 1;
                 this.readCharacterData(gltf);
                 this.setAnimations(gltf.animations, gltf.scene);
@@ -278,6 +286,22 @@ export class Character extends THREE.Object3D implements IWorldEntity
                                 break;
                         }
                 }
+                // [AA] custom rigs ('mixamorigHips', 'pelvis_01', unnamed): the retargeter's matcher finds the hips
+                const gameRig = !!bones['LeftUpLeg'] && !!bones['RightUpLeg'];
+                if (!bones['Hips'] && !bones['hip'] && !bones['pelvis'] && !bones['Pelvis'] && !bones['root'] && !bones['Root'])
+                {
+                        try
+                        {
+                                const rig = matchRig(root);
+                                if (rig && rig.slots.Hips)
+                                {
+                                        const hp = new THREE.Vector3();
+                                        rig.slots.Hips.getWorldPosition(hp);
+                                        this.bindHipY = hp.y - this.modelBaseMinY;
+                                }
+                        }
+                        catch (e) { /* keep the fallback */ }
+                }
 
                 const times = [0, 0.5, 1];
                 const addRotation = (tracks: THREE.KeyframeTrack[], name: string, axis: THREE.Vector3, angle: number, oscillate: boolean): void =>
@@ -336,10 +360,12 @@ export class Character extends THREE.Object3D implements IWorldEntity
                 };
 
                 // idle: small Spine + Head sway; everything else held at bind pose.
+                const hadIdleClip = this.animations.some((clip) => clip && String(clip.name).toLowerCase() === 'idle'); // [L]
                 buildFullClip('idle', {
                         Spine: { axis: new THREE.Vector3(0, 0, 1), angle: 0.018, oscillate: true },
                         Head: { axis: new THREE.Vector3(0, 0, 1), angle: 0.012, oscillate: true },
                 });
+                if (!hadIdleClip) relaxIdleClip(this.animations[this.animations.length - 1], root); // [L] arms down at the sides, not the bind A-pose
 
                 // sitting: FIXED rotations.
                 // The Mixamo-style skeletons (male.glb / female.glb / female-athlete.glb) store the
@@ -353,6 +379,17 @@ export class Character extends THREE.Object3D implements IWorldEntity
                 // +1.46 rad on the lower leg), are:
                 //   - Upper legs: NEGATIVE around X, about -1.6 rad -> thigh horizontal, knee forward.
                 //   - Lower legs: POSITIVE around X, about +1.5 rad -> shin vertical, foot down.
+                // [AA] a custom rig (not the game's LeftUpLeg / LeftLeg names): its seated pose is solved from its own
+                // joint positions (StorySit) instead of the fixed Mixamo axis rotations below, which bind to nothing there
+                if (!gameRig && !this.animations.some((clip) => clip && String(clip.name).toLowerCase() === 'sitting'))
+                {
+                        try
+                        {
+                                const sp = solveSitPose(root, 'sitting');
+                                if (sp && sp.clip && sp.clip.tracks.length >= 4) this.animations.push(sp.clip.name === 'sitting' ? sp.clip : new THREE.AnimationClip('sitting', sp.clip.duration, sp.clip.tracks));
+                        }
+                        catch (e) { /* the synthetic clip below */ }
+                }
                 buildFullClip('sitting', {
                         LeftUpLeg: { axis: new THREE.Vector3(1, 0, 0), angle: -1.6 },
                         RightUpLeg: { axis: new THREE.Vector3(1, 0, 0), angle: -1.6 },
@@ -441,6 +478,10 @@ export class Character extends THREE.Object3D implements IWorldEntity
                 }
         }
 
+        public skinRest: { height: number; minY: number } = null;   // [v47] rest-pose skinned bounds (scene units)
+        public bboxMinY: number = 0;                                 // [v47] Box3 min y of the model
+        public modelFitCorrected: boolean = false;                   // [v47] setModelFit refitted a wrong scale
+
         public setModelFit(settings: any): void
         {
                 const fit = settings && typeof settings === 'object' ? settings : {};
@@ -456,6 +497,34 @@ export class Character extends THREE.Object3D implements IWorldEntity
                         ? Math.max(0.01, Math.min(5, seatedScale))
                         : 0.72;
                 this.modelSeatedY = Number.isFinite(Number(fit.seatedY)) ? Math.max(-3, Math.min(3, Number(fit.seatedY))) : 0;
+                // [v47] sanity check against the height the GPU actually draws. A Mixamo-style GLB (Armature scaled
+                // 0.01, mesh in metres) measures 100x too small with Box3, so scale 1 made a giant and only scale 0.01
+                // was right. Whatever scale the config gives, a standing height outside 0.9..2.8 m is refitted.
+                this.modelBaseMinY = this.bboxMinY;
+                this.modelFitCorrected = false;
+                if (this.skinRest && this.skinRest.height > 0)
+                {
+                        const target = Number.isFinite(height) && height > 0 ? height : 1.7;
+                        const standing = this.skinRest.height * this.modelBaseScale * this.modelFitScale;
+                        const mismatch = this.height > 0 ? Math.abs(this.skinRest.height / this.height - 1) : 1;
+                        // [v48] the Box3 height disagrees with what the GPU draws (Mixamo 0.01 Armature, Sketchfab
+                        // roots, several skinned parts): size and ground from the drawn body. A config scale of 0.5..2
+                        // is kept as a size multiplier; anything else was a unit fix and is dropped.
+                        if (mismatch > 0.1 || !(standing > 0.9 && standing < 2.8))
+                        {
+                                const mul = this.modelFitScale >= 0.5 && this.modelFitScale <= 2 ? this.modelFitScale : 1;
+                                const before = standing;
+                                this.modelBaseScale = target / this.skinRest.height;
+                                this.modelFitScale = mul;
+                                this.modelBaseMinY = this.skinRest.minY;
+                                this.modelFitCorrected = true;
+                                if (!(this as any).__realismFitWarned && !(before > 0.9 && before < 2.8))
+                                {
+                                        (this as any).__realismFitWarned = true;
+                                        console.warn('[Realism] character model would stand ' + before.toFixed(2) + ' m; refitted to ' + (target * mul).toFixed(2) + ' m');
+                                }
+                        }
+                }
                 this.updateModelScale();
                 (this as any).__realismFitLogged = false;
         }
@@ -724,6 +793,7 @@ export class Character extends THREE.Object3D implements IWorldEntity
         {
                 if (this.isDead) return;
                 this.health -= Math.max(0, amount || 0);
+                try { const jg = this.world ? (this.world as any).realismJiggle : null; if (jg && jg.impulse) jg.impulse(this, dir, amount); } catch (e) { /* [J] soft tissue kick */ }   // [J]
                 if (this.health <= 0)
                 {
                         this.health = 0;
@@ -749,6 +819,8 @@ export class Character extends THREE.Object3D implements IWorldEntity
                 // Exit any vehicle
                 if (this.occupyingSeat !== null) this.leaveSeat();
                 if (this.controlledObject !== undefined) this.controlledObject = undefined;
+                // [B] bone ragdoll (RealismRagdoll.ts) when available; the tipping capsule below is the fallback
+                try { const rs = (this.world as any).realismStatus; if (rs && rs.ragdoll && rs.ragdoll(this, dir ? { x: dir.x * 3, y: 0.5, z: dir.z * 3 } : null) === true) return; } catch (e) { /* fall back */ }
                 // Enable physics and disable fixedRotation so the capsule can tip over
                 this.setPhysicsEnabled(true);
                 const body = this.characterCapsule.body;
@@ -844,6 +916,8 @@ export class Character extends THREE.Object3D implements IWorldEntity
                 const height = bounds.max.y - bounds.min.y;
                 this.height = height;
                 this.modelBaseMinY = bounds.min.y;
+                this.bboxMinY = bounds.min.y;
+                this.skinRest = skinnedRestBounds(gltf.scene);   // [v47]
                 this.readCharacterData(gltf);
                 this.setAnimations(gltf.animations, gltf.scene);
                 this.modelContainer.add(gltf.scene);
@@ -1123,6 +1197,7 @@ export class Character extends THREE.Object3D implements IWorldEntity
                         if (this.firstPersonLook !== null) this.viewVector.copy(this.firstPersonLook);
                         else this.viewVector = new THREE.Vector3().subVectors(this.position, this.world.camera.position);
                         this.getWorldPosition(this.world.cameraOperator.target);
+                        this.world.cameraOperator.target.y += this.cameraHeightOffset;   // [Y] taller / shorter picked characters
                 }
                 
         }

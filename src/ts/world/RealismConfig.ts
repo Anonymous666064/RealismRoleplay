@@ -178,6 +178,10 @@ export interface PerformancePreset
 export interface RealismSettings
 {
         seed: number;
+        /** [AE] fx.vehicleFire / maxFires / maxChain (RealismVehicleFire.ts). */
+        fx?: { vehicleFire?: boolean; maxFires?: number; maxChain?: number; [key: string]: any };
+        /** [AE] water.waveHeight / lakeWaves / physics / swimSpeed / stallDepth (RealismWater.ts). */
+        water?: { waveHeight?: number; lakeWaves?: number; physics?: boolean; swimSpeed?: number; stallDepth?: number };
         player?: {
                 scale?: number;
                 seatedScale?: number;
@@ -212,6 +216,8 @@ export interface RealismSettings
                 unloadFar: boolean;
                 /** Metres past an object's view distance before it is unloaded (stops load/unload flicker at the edge). */
                 unloadMargin: number;
+                /** [AF] Highest render pixel ratio on phones / tablets, whatever the preset (default 1.25). */
+                mobilePixelRatioCap?: number;
         };
         city: {
                 streetLights: boolean;
@@ -243,11 +249,35 @@ export interface RealismSettings
         vehicles: {
                 types: { [name: string]: VehicleType };
                 spawns: VehicleSpawn[];
+                /** [AE] vehicle health (RealismVehicleFire.ts): hit points, bullet multiplier, blast radius (m), ... */
+                health?: number;
+                bulletDamage?: number;
+                explosionRadius?: number;
+                explosionDamage?: number;
+                [key: string]: any;
         };
         /** Trees, bushes and hedges: your own models + auto placement (RealismVegetation.ts / RealismVegetationModels.ts). */
         vegetation: VegetationSettings;
         /** Day / night cycle (RealismDayNight.ts). Optional: defaults live in RealismDayNight.ts. */
         dayNight?: { enabled?: boolean; cycleMinutes?: number; startHour?: number; nightBrightness?: number; windowsAtNight?: boolean };
+        /** [AB] procedural trees + [AC] sky/grade graphics keys. */
+        /** [AC] World clock (RealismDayNight.ts). Wins over dayNight.enabled / cycleMinutes / startHour. Optional. */
+        world?: { dayNight?: boolean; dayLengthMinutes?: number; startHour?: number; sunMaxElevation?: number; showClock?: boolean };
+        /** [AC] Stylised sky + colour grade (RealismStylisedSky.ts / RealismColorGrade.ts). Optional: defaults live there. */
+        graphics?: {
+                stylisedSky?: boolean; skyQuality?: string; skyCover?: number; skyWeather?: string; skyWind?: number;
+                nightEmissiveBoost?: number; fogByTime?: number; exposure?: number;
+                colorGrade?: boolean; gradeSaturation?: number; gradeContrast?: number; gradeSplit?: number; srgbOutput?: number; newWater?: boolean;
+                 proceduralTrees?: boolean; treeNearDistance?: number; treeDrawDistance?: number; treeNearMax?: number; treeMidMax?: number; treeWind?: number; treeTint?: number; treeShadows?: boolean; [key: string]: any;
+        };
+        /** [AF] Touch controls + gamepad (src/ts/ui/RealismInput*.ts): read straight from window.REALISM_CONFIG.controls. */
+        controls?: {
+                touch?: string; buttonSize?: number; opacity?: number; lookSensitivity?: number; leftHanded?: boolean; deadZone?: number;
+                runThreshold?: number; steering?: string; rotateHint?: boolean;
+                gamepad?: { enabled?: boolean; deadZone?: number; triggerDeadZone?: number; lookSensitivity?: number; invertY?: boolean; vibration?: boolean; runThreshold?: number; prompts?: string };
+        };
+        /** [Z] Title screen / menus (src/ts/ui): read straight from window.REALISM_CONFIG.ui while the page opens. */
+        ui?: { logoUrl?: string; bootSeconds?: number; skipBootRepeat?: boolean; loadingTips?: string[] };
 }
 
 // ---------------------------------------------------------------------------
@@ -391,7 +421,7 @@ export function detectPreset(): string
                 const ua = (nav.userAgent || '').toLowerCase();
                 const cores = nav.hardwareConcurrency || 4;
                 const mem = nav.deviceMemory || 4;
-                const mobile = /android|iphone|ipad|ipod|mobile/.test(ua);
+                const mobile = /android|iphone|ipad|ipod|mobile/.test(ua) || (/macintosh/.test(ua) && (nav.maxTouchPoints || 0) > 1);   // [AF] iPadOS desktop UA
                 const chromebook = /cros/.test(ua);
                 if (mobile || chromebook || cores <= 2 || mem <= 2) return 'low';
                 if (cores <= 4 || mem <= 4) return 'medium';

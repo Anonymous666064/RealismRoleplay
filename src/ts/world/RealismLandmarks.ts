@@ -52,6 +52,7 @@ export class LandmarkBuilder
 		{
 			const b = data.buildings[i];
 			if (!b.custom) continue;
+			if ((b as any).rrStation) continue;   // [D] renovated station details live in RealismPoliceStation.ts
 			if ((b.custom === 'police' || b.custom === 'sheriff') && b.role === 'station') this.station(b, plans);
 			else if (b.custom === 'police' && b.role === 'helipad') this.helipad(b);
 			else if (b.custom === 'prison' && b.role === 'wall') this.prisonWall(b);

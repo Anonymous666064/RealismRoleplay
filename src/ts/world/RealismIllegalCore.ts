@@ -14,10 +14,11 @@
  *  - Pocket rooms: interiors (hideouts, club floors, the grow room) are closed boxes built high above the
  *    sea south of the coast. Entering teleports the player in, leaving puts them back at the entrance.
  *    Rooms are hidden and their colliders removed while nobody is inside (0 draw calls, 0 bodies).
- *  - Heat: 0..100, raised by crimes, slowly cooling; small HUD meter (top right) while > 0.
+ *  - [A] The heat system is removed (no meter, no decay, no config). Stubs kept for old callers:
+ *    core.heat is always 0, addHeat() does nothing, crime(kind, pos, heat?) ignores its 3rd argument.
  *  - Menus / timing minigames: one overlay each, mouse released via realismSetUIBlocking(owner, true)
  *    before exitPointerLock, given back on close.
- *  - Saved in localStorage 'realism.illegal.v1' (heat, fallback inventory, stolen-car meta, stashes,
+ *  - Saved in localStorage 'realism.illegal.v1' (fallback inventory, stolen-car meta, stashes,
  *    grow room, stations, discovered places).
  *
  * CONTENT RULE: everything is abstract game mechanics: generic named stations, timers, simple minigames
@@ -108,7 +109,6 @@ export const ILLEGAL_DEFAULTS = {
 	enabled: true,
 	revealAll: false,            // true: every hideout / dealer / fence blip shows from the start
 	discoverRange: 30,           // metres: coming this close reveals a place (blip)
-	heat: { hud: true, decayPerMinute: 6, theft: 15, failedTheft: 10, sale: 6, carSale: 10, max: 100 },
 	hotwire: { enabled: true, stages: 3, maxMisses: 2, stageTimeout: 3.5, zone: [0.26, 0.19, 0.13], speed: [0.55, 0.75, 0.95], alarmOnFail: true },
 	respray: { price: 500, colors: null as any },
 	vin: { holdSeconds: 3 },
@@ -123,7 +123,7 @@ export const ILLEGAL_DEFAULTS = {
 	dealerMaxPerHour: 10,        // units the street dealer takes per in-game hour
 	bulkMin: 10,                 // the bulk buyer only takes this many bags or more
 	cartelHours: [20, 5],        // the cartel buyer is at the port from 8 PM to 5 AM
-	saleCrimeChance: 0.25,       // chance a sale is noticed (a 'crime' event + heat)
+	saleCrimeChance: 0.25,       // chance a sale is noticed (a 'crime' event)
 	lean: { suppliesPerBatch: 2, seconds: 12, baseCups: 2 },
 	coke: { kitsPerBatch: 1, mixSeconds: 14, pressHold: 4, packSeconds: 20, bricksPerBatch: 2 },
 	weed: { growHours: 8, waterHours: 4, baseYield: 3, maxTables: 6, startTables: 2, freeWithoutProperties: false },
@@ -171,8 +171,6 @@ export class IllegalCore
 	private hintEl: HTMLElement = null;
 	private toastEl: HTMLElement = null;
 	private toastT = 0;
-	private heatEl: HTMLElement = null;
-	private heatShown = -1;
 	private menuEl: HTMLElement = null;
 	private menuSpec: MenuSpec = null;
 	private locks: { [owner: string]: boolean } = {};
@@ -200,7 +198,7 @@ export class IllegalCore
 
 	private load(): any
 	{
-		const def = { v: 1, clock: 0, heat: 0, inv: {}, cars: {}, found: {}, guidesRead: false, stash: {}, weed: {}, kitchen: {}, lab: {}, dealer: { hour: -1, sold: 0 } };
+		const def = { v: 1, clock: 0, inv: {}, cars: {}, found: {}, guidesRead: false, stash: {}, weed: {}, kitchen: {}, lab: {}, dealer: { hour: -1, sold: 0 } };
 		try
 		{
 			const ls: any = typeof localStorage !== 'undefined' ? localStorage : null;
@@ -209,7 +207,7 @@ export class IllegalCore
 			const d = JSON.parse(raw);
 			if (!d || d.v !== 1) return def;
 			for (const k in def) if (def.hasOwnProperty(k) && (d[k] === undefined || d[k] === null)) d[k] = (def as any)[k];
-			d.heat = clamp(num(d.heat, 0), 0, 100);
+			delete d.heat;   // [A] heat removed (old saves)
 			return d;
 		}
 		catch (e) { return def; }
@@ -378,16 +376,13 @@ export class IllegalCore
 		let p: any = pos;
 		if (!p) { p = new THREE.Vector3(); if (!this.playerPos(p)) p = null; }
 		this.emit('crime', { kind: kind, position: p ? new THREE.Vector3(p.x, p.y, p.z) : null });
-		if (heat) this.addHeat(heat);
 	}
 
-	public addHeat(n: number): void
-	{
-		this.state.heat = clamp(this.state.heat + n, 0, num(this.cfg.heat.max, 100));
-		this.markDirty();
-	}
+	/** [A] Heat system removed: kept so old callers don't break. Does nothing. */
+	public addHeat(n?: number): void { /* removed */ }
 
-	public get heat(): number { return this.state.heat; }
+	/** [A] Heat system removed: always 0. */
+	public get heat(): number { return 0; }
 
 	// ------------------------------------------------------------------ cars
 
@@ -605,24 +600,6 @@ export class IllegalCore
 			this.toastT -= dt;
 			if (this.toastT <= 0 && this.toastEl) this.toastEl.style.display = 'none';
 		}
-		const lvl = this.cfg.heat.hud ? Math.ceil(this.state.heat / 20) : 0;   // 0..5 bars
-		if (lvl === this.heatShown || !hasDom()) return;
-		this.heatShown = lvl;
-		try
-		{
-			if (!this.heatEl)
-			{
-				const el = document.createElement('div');
-				el.className = 'rl-ill-heat';
-				document.body.appendChild(el);
-				this.heatEl = el;
-			}
-			let bars = '';
-			for (let i = 0; i < 5; i++) bars += '<i class="' + (i < lvl ? 'on' : '') + '"></i>';
-			this.heatEl.innerHTML = '<b>HEAT</b>' + bars;
-			this.heatEl.style.display = lvl > 0 ? '' : 'none';
-		}
-		catch (e) { /* headless */ }
 	}
 
 	private setHint(t: string): void
@@ -1079,11 +1056,6 @@ export class IllegalCore
 			}
 			else this.dh = dt / 60;
 			this.state.clock = (this.state.clock || 0) + this.dh;
-			// heat cools down
-			if (this.state.heat > 0)
-			{
-				this.state.heat = Math.max(0, this.state.heat - this.cfg.heat.decayPerMinute * dt / 60);
-			}
 			for (let i = 0; i < this.updaters.length; i++) { try { this.updaters[i].update(dt); } catch (e) { console.warn('[Realism] illegal updater failed', e); this.updaters.splice(i, 1); i--; } }
 			// hold-to-act
 			if (this.holdKey && this.holdItem && this.current)

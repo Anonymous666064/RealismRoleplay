@@ -6,10 +6,10 @@
  *  Contacts (people with a marker over their head, placed at runtime beside existing buildings):
  *    Sal (supplier)      Harbor Row hood    buys: nothing; sells Supplies ($60), Lab kits ($400), cash only
  *    Dre (street dealer) Hillcrest Projects buys Lean (cup) and Weed (bag), at most illegal.dealerMaxPerHour units
- *                                           per in-game hour, refuses while heat >= 80
+ *                                           per in-game hour
  *    Big Mo (bulk buyer) The Flats          buys Weed (bag) in bulk only (illegal.bulkMin or more), better price
  *    El Patron's man     Port, by the water buys Coke (brick), only at night (illegal.cartelHours, 8 PM - 5 AM)
- *  Every sale may be noticed (illegal.saleCrimeChance): a 'crime' event { kind: 'drugSale' } + heat.
+ *  Every sale may be noticed (illegal.saleCrimeChance): a 'crime' event { kind: 'drugSale' }. [A] no heat.
  *
  *  LEAN (hideout kitchens: The Basement, The Back Room)
  *    "[E] Start batch" takes lean.suppliesPerBatch Supplies and opens the KITCHEN minigame (3 timing stages,
@@ -167,7 +167,6 @@ export class IllegalJobs
 		const c = this.contact(contact);
 		const unit = this.price(contact, item);
 		if (!c || unit <= 0 || !this.present(c)) return 0;
-		if (this.core.heat >= 80 && contact !== 'cartel') { this.core.toast(c.name + ': "You\'re too hot right now. Lay low."'); return 0; }
 		let n = this.core.count(item);
 		if (qty > 0) n = Math.min(n, qty);
 		if (contact === 'dealer') n = Math.min(n, this.dealerRoom());
@@ -180,8 +179,8 @@ export class IllegalJobs
 		this.core.toast('Sold ' + n + ' x ' + ITEMS[item].name + ' for ' + money(total) + '.');
 		if (this.core.random() < this.core.cfg.saleCrimeChance)
 		{
-			this.core.crime('drugSale', new THREE.Vector3(c.site.x, c.site.y, c.site.z), this.core.cfg.heat.sale);
-			this.core.toast('Someone saw the deal. Heat is up.');
+			this.core.crime('drugSale', new THREE.Vector3(c.site.x, c.site.y, c.site.z));   // [A] heat removed
+			this.core.toast('Someone saw the deal.');
 		}
 		this.core.markDirty();
 		return n;

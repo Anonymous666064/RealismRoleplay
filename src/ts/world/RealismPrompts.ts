@@ -155,6 +155,41 @@ export class PromptSystem implements IUpdatable
 		if (o.shown) this.dirty = true;
 	}
 
+	// [AF] touch / gamepad helpers (RealismInput.ts, RealismTouchControls.ts). Nothing allocated.
+
+	/** Label of the first prompt on screen whose key is `a` or `b` ('E' / 'KeyE'); '' when none. */
+	public labelFor(a: string, b: string): string
+	{
+		if (this.hidden) return '';
+		for (let i = 0; i < this.order.length; i++)
+		{
+			const o = this.order[i];
+			if (!o.shown) continue;
+			for (let k = 0; k < o.items.length; k++) { const key = o.items[k].key; if (key && (key === a || key === b)) return o.items[k].label || ''; }
+		}
+		return '';
+	}
+
+	/** First key on screen for which test(key) is true; '' when none. */
+	public firstShownKey(test: (key: string) => boolean): string
+	{
+		if (this.hidden) return '';
+		for (let i = 0; i < this.order.length; i++)
+		{
+			const o = this.order[i];
+			if (!o.shown) continue;
+			for (let k = 0; k < o.items.length; k++) { const key = o.items[k].key; if (key && test(key)) return key; }
+		}
+		return '';
+	}
+
+	/** Redraws every key (the input device changed: keyboard letters <-> controller buttons). */
+	public refreshGlyphs(): void
+	{
+		for (let i = 0; i < this.rows.length; i++) this.rows[i].key = null;
+		this.domDirty = true;
+	}
+
 	/** Owner names currently on screen (tests / debugging). */
 	public shownOwners(): string[]
 	{
@@ -333,6 +368,21 @@ export class PromptSystem implements IUpdatable
 					'<div class="rr-pr-label"></div>';
 				root.appendChild(el);
 				const keyEl = el.querySelector('.rr-pr-key') as HTMLElement;
+				// [AF] touch: tap (or hold) a prompt to press its key
+				const idx = this.rows.length;
+				const press = (down: boolean, ev: any) =>
+				{
+					const row = this.rows[idx], inp = this.world.realismInput;
+					if (!row || !row.used || !row.key || !inp || typeof inp.promptPress !== 'function') return;
+					if (ev && ev.cancelable) ev.preventDefault();
+					inp.promptPress(row.key, down);
+				};
+				if (typeof el.addEventListener === 'function')
+				{
+					el.addEventListener('touchstart', (ev: any) => press(true, ev), { passive: false } as any);
+					el.addEventListener('touchend', (ev: any) => press(false, ev), { passive: false } as any);
+					el.addEventListener('touchcancel', (ev: any) => press(false, ev), { passive: false } as any);
+				}
 				this.rows.push({
 					el: el, keyEl: keyEl, keyText: el.querySelector('.rr-pr-k') as HTMLElement, labelEl: el.querySelector('.rr-pr-label') as HTMLElement,
 					ring: el.querySelector('.rr-pr-ring'), track: el.querySelector('.rr-pr-track'),
@@ -357,9 +407,14 @@ const KEY_NAMES: { [k: string]: string } = {
 	lmb: 'LMB', rmb: 'RMB', mouse0: 'LMB', mouse2: 'RMB', backspace: '\u232B', up: '\u2191', down: '\u2193', left: '\u2190', right: '\u2192',
 };
 
+// [AF] gamepad button names in place of keys while a controller is in use (RealismInput.ts sets it)
+let glyphHook: (k: string) => string = null;
+export function setPromptGlyphs(fn: (k: string) => string): void { glyphHook = fn; }
+
 function displayKey(k: string): string
 {
 	if (!k) return '';
+	if (glyphHook !== null) { const g = glyphHook(k); if (g) return g; }
 	const n = KEY_NAMES[k.toLowerCase()];
 	if (n) return n;
 	if (/^Key[A-Z]$/.test(k)) return k.charAt(3);

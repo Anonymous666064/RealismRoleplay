@@ -322,6 +322,7 @@ export class RealismLawEnforcement implements IUpdatable
 			if (e.code === 'KeyT' && this.playerOnFoot())
 			{
 				e.preventDefault(); e.stopPropagation();
+				if (this.quickDrawB('taser', e.shiftKey)) return;   // [merge] developer B's wheel taser (darts, ragdoll); the old stun below is only a fallback
 				if (e.shiftKey) { this.taserAmmo = 2; this.message('Taser cartridges reloaded.'); }
 				else this.fireTaser();
 				return;
@@ -329,6 +330,7 @@ export class RealismLawEnforcement implements IUpdatable
 			if (e.code === 'KeyC' && this.playerOnFoot())
 			{
 				e.preventDefault(); e.stopPropagation();
+				if (this.quickDrawB('cuffs', false)) return;   // [merge] developer B's wheel handcuffs (LMB cuff / uncuff, hold E escort)
 				this.cuffOrReleaseTarget();
 				return;
 			}
@@ -789,7 +791,7 @@ export class RealismLawEnforcement implements IUpdatable
 			: '';
 		const custody = detained
 			? '<button class="rr-le-btn" data-action="release-dialog">Release</button>'
-			: '<span class="rr-le-muted">Use T to deploy the nonlethal taser; C to handcuff a stunned NPC.</span>';
+			: '<span class="rr-le-muted">Use T to draw the nonlethal taser and C the handcuffs (also on the weapon wheel, Tab); LMB uses them, hold E to escort.</span>';
 		chat.innerHTML =
 			'<h2>NPC Conversation · ' + esc(this.conversationNpcId) + '</h2>' +
 			'<div class="rr-le-muted">Responses can be truthful or deceptive; statements are unverified and do not establish guilt.</div>' +
@@ -861,6 +863,28 @@ export class RealismLawEnforcement implements IUpdatable
 		const unit = String(payload.unit || 'Unknown unit').slice(0, 24);
 		this.addRecord('Radio', 'Radio · ' + payload.channel, unit + ': ' + text, payload.channel);
 		if (this.opened && this.tab === 'radio') this.render();
+	}
+
+	/**
+	 * [merge] When developer B's taser / handcuffs are on the weapon wheel (world.realismTaserCuffs + a weapon of
+	 * that kind), T / C just draw them (Shift+T reloads the taser) and B's system does the rest, so one key press
+	 * is never handled twice. Returns false when B's system is missing: the old T / C actions run instead.
+	 */
+	private quickDrawB(kind: string, reload: boolean): boolean
+	{
+		const ws = this.world.realismWeapons;
+		if (!this.world.realismTaserCuffs || !ws || !ws.defs || typeof ws.equipById !== 'function') return false;
+		let id = '';
+		for (let i = 0; i < ws.defs.length; i++) if (ws.defs[i] && ws.defs[i].kind === kind) { id = ws.defs[i].id; break; }
+		if (!id) return false;
+		try
+		{
+			const cur = typeof ws.currentWeapon === 'function' ? ws.currentWeapon() : null;
+			if (cur && cur.id === id) { if (reload && typeof ws.startReload === 'function') ws.startReload(); }
+			else ws.equipById(id);
+		}
+		catch (e) { return false; }
+		return true;
 	}
 
 	private cuffOrReleaseTarget(): void

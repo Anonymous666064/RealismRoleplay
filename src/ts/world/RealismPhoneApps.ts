@@ -205,6 +205,7 @@ export class PhoneApps
 
 	private act(id: string, a: string, arg: string): void
 	{
+		if (a === 'gig' && typeof this.world.realismGigAct === 'function') { this.world.realismGigAct(arg); return; }   // [C] gig work (RealismCourier)
 		const eco = this.eco, cars = this.cars, jobs = this.jobs;
 		switch (a)
 		{
@@ -354,6 +355,13 @@ export class PhoneApps
 			if (!vt || (vt.base || k) !== 'car') continue;
 			if (ds.exclude.indexOf(k) >= 0) continue;
 			if (/police|sheriff|cop|patrol/i.test(k) && ds.prices[k] === undefined) continue;   // department cars are not for sale
+			if (vt.realismCustom)
+			{
+				// [V] realism-vehicles.js: spawn.dealer / name / spawn.price (dealership.prices still wins)
+				if (vt.dealer === false || vt.enabled === false) continue;
+				out.push({ id: k, type: k, name: vt.name || title(k), trim: '', price: P(k, typeof vt.price === 'number' ? vt.price : 35000), paints: vt.realismCustom.colorable ? BASIC : BASIC.slice(0, 1), desc: 'Custom model (' + vt.realismCustom.file + ').' });
+				continue;
+			}
 			out.push({ id: k, type: k, name: title(k), trim: '', price: P(k, 35000), paints: BASIC, desc: 'Your own model (vehicles.types.' + k + ').' });
 		}
 		if (ds.aircraft)
@@ -608,6 +616,7 @@ export class PhoneApps
 			if (T) trades += opt(id, T.icon || '&#x1F6E0;', esc(T.title), esc(T.name) + ' &middot; ' + esc(T.desc || ''));
 		}
 		if (trades) html += '<h4>City &amp; trades</h4>' + trades;
+		if (typeof this.world.realismGigHtml === 'function') html += this.world.realismGigHtml();   // [C] gig work (RealismCourier)
 		v.innerHTML = html + '</div>';
 	}
 

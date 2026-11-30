@@ -58,6 +58,8 @@ export interface HudSettings
 	offRouteDistance: number;
 	waypointColor: string;
 	routeColor: string;
+	minimapInfo: boolean;   // [A] street / area / heading / speed strip under the minimap
+	speedUnit: string;      // [A] 'mph' | 'kmh'
 }
 
 export const HUD_DEFAULTS: HudSettings = {
@@ -80,6 +82,8 @@ export const HUD_DEFAULTS: HudSettings = {
 	offRouteDistance: 25,
 	waypointColor: '#c45cff',
 	routeColor: '#b44dff',
+	minimapInfo: true,   // [A]
+	speedUnit: 'mph',    // [A]
 };
 
 export function hudSettings(ctx: RealismCtx): HudSettings
@@ -103,6 +107,7 @@ export function hudSettings(ctx: RealismCtx): HudSettings
 	s.arriveDistance = clamp(s.arriveDistance, 3, 100);
 	s.offRouteDistance = clamp(s.offRouteDistance, 8, 200);
 	s.groundLineLength = clamp(s.groundLineLength, 20, 400);
+	if (s.speedUnit !== 'kmh') s.speedUnit = 'mph';   // [A]
 	return s;
 }
 
@@ -138,9 +143,17 @@ export function readPlayer(world: any, out: PlayerState): PlayerState
 			return out;
 		}
 	}
+	// [A] In a vehicle the receiver is still the Character (it forwards input to controlledObject), but
+	// it is attach()ed to the seat, so character.position is LOCAL to the car. Follow the vehicle instead.
+	if (r && r.characterCapsule !== undefined)
+	{
+		const veh = vehicleOf(r);
+		if (veh) r = veh;
+	}
 	if (r && r.characterCapsule !== undefined && r.position)
 	{
-		out.pos.copy(r.position);
+		if (r.parent && r.parent.type !== 'Scene' && typeof r.getWorldPosition === 'function') r.getWorldPosition(out.pos);   // [A] still parented (entering / exiting)
+		else out.pos.copy(r.position);
 		const o = r.orientation;
 		if (o) setFacing(out, o.x, o.z);
 		out.kind = 'foot'; out.obj = r;
@@ -148,7 +161,8 @@ export function readPlayer(world: any, out: PlayerState): PlayerState
 	}
 	if (r && r.collision && r.position)
 	{
-		out.pos.copy(r.position);
+		const cp = r.collision.position;   // [A] physics body is the truth (the mesh can lag a frame / be interpolated)
+		if (cp && isFinite(cp.x)) out.pos.set(cp.x, cp.y, cp.z); else out.pos.copy(r.position);
 		_fwd.set(0, 0, 1).applyQuaternion(r.quaternion);
 		setFacing(out, _fwd.x, _fwd.z);
 		const v = r.collision.velocity;
@@ -163,6 +177,17 @@ export function readPlayer(world: any, out: PlayerState): PlayerState
 		setFacing(out, _fwd.x, _fwd.z);
 	}
 	return out;
+}
+
+/** [A] The vehicle a Character drives or rides in (null on foot). */
+export function vehicleOf(ch: any): any
+{
+	if (!ch) return null;
+	const c = ch.controlledObject;
+	if (c && c.collision) return c;
+	const seat = ch.occupyingSeat;
+	if (seat && seat.vehicle && seat.vehicle.collision) return seat.vehicle;
+	return null;
 }
 
 function setFacing(out: PlayerState, x: number, z: number): void
@@ -538,7 +563,7 @@ function cellOf(v: number): number { return Math.max(0, Math.min(GDIM - 1, Math.
 
 // ---------------------------------------------------------------------------- GPS
 
-export interface Blip { id: string; x: number; z: number; icon: string; color: string; label: string; shortRange: boolean; builtin: boolean; }
+export interface Blip { id: string; x: number; z: number; icon: string; color: string; label: string; shortRange: boolean; builtin: boolean; showLabel?: boolean; kind?: string; }   // [A] showLabel: name drawn on the minimap too
 
 const MAX_ROUTE = 4096;
 const MAX_LINE = 120;
@@ -550,7 +575,7 @@ export class RealismGPS implements IUpdatable
 	public world: any;
 	public settings: HudSettings;
 	public graph: RoadGraph = null;
-	public waypoint: { x: number; z: number; label: string } = null;
+	public waypoint: { x: number; z: number; label: string; color?: string } = null;   // [Q] color: per-waypoint colour (story missions: yellow)
 	/** Route polyline (world xz + road height). Points [roadStart, roadEnd] follow roads; the rest are straight (dashed). */
 	public rx = new Float32Array(MAX_ROUTE);
 	public rz = new Float32Array(MAX_ROUTE);
@@ -594,9 +619,9 @@ export class RealismGPS implements IUpdatable
 		if (this.settings.builtInBlips) this.addBuiltInBlips();
 		const self = this;
 		const api = {
-			setWaypoint(pos: any, label?: string): void { self.setWaypoint(pos, label); },
+			setWaypoint(pos: any, label?: string, color?: string): void { self.setWaypoint(pos, label, color); },   // [Q] optional colour
 			clear(): void { self.clear(); },
-			current(): { x: number; z: number; label: string } | null { return self.waypoint ? { x: self.waypoint.x, z: self.waypoint.z, label: self.waypoint.label } : null; },
+			current(): { x: number; z: number; label: string; color: string } | null { return self.waypoint ? { x: self.waypoint.x, z: self.waypoint.z, label: self.waypoint.label, color: self.waypointColor() } : null; },
 			addBlip(id: string, b: any): void { self.addBlip(id, b); },
 			removeBlip(id: string): void { self.removeBlip(id); },
 			route(): any { return self.routeInfo(); },
@@ -609,11 +634,12 @@ export class RealismGPS implements IUpdatable
 
 	// ------------------------------------------------------------------ API
 
-	public setWaypoint(pos: any, label?: string): void
+	public setWaypoint(pos: any, label?: string, color?: string): void
 	{
 		if (!pos || typeof pos.x !== 'number' || typeof pos.z !== 'number' || !isFinite(pos.x) || !isFinite(pos.z)) return;
 		const x = clamp(pos.x, -HALF, HALF), z = clamp(pos.z, -HALF, HALF);
 		this.waypoint = { x: x, z: z, label: label ? String(label) : 'Waypoint' };
+		if (typeof color === 'string' && /^#[0-9a-fA-F]{6}$/.test(color)) this.waypoint.color = color;   // [Q]
 		this.pendingRoute = true;
 		this.recalcCooldown = 0;
 		this.rn = 0;
@@ -622,6 +648,9 @@ export class RealismGPS implements IUpdatable
 		this.emit('waypointSet', { x: x, z: z, label: this.waypoint.label });
 		this.changed();
 	}
+
+	/** [Q] Colour of the current waypoint (its own, else settings.waypointColor). */
+	public waypointColor(): string { return this.waypoint && this.waypoint.color ? this.waypoint.color : this.settings.waypointColor; }
 
 	public clear(): void
 	{
@@ -651,6 +680,8 @@ export class RealismGPS implements IUpdatable
 		bl.color = b.color ? String(b.color) : '';
 		bl.label = b.label ? String(b.label) : '';
 		bl.shortRange = !!b.shortRange;
+		bl.showLabel = !!b.showLabel;   // [A]
+		bl.kind = b.kind ? String(b.kind) : '';
 		this.blipVersion++;
 	}
 
@@ -905,10 +936,14 @@ export class RealismGPS implements IUpdatable
 		if (this.line) this.line.visible = false;
 	}
 
+	private beamColor = '';
+
 	private update3D(dt: number): void
 	{
 		this.ensure3D();
 		const w = this.waypoint;
+		const wc = this.waypointColor();   // [Q] the beam takes the waypoint's colour
+		if (wc !== this.beamColor && this.beam) { this.beamColor = wc; ((this.beam.material as any).color as THREE.Color).set(wc); }
 		const cam = this.world.camera;
 		// beam: inside the far plane, thinner with distance, so it reads from anywhere
 		cam.getWorldPosition(this.tmp);

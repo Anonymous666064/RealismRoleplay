@@ -187,7 +187,7 @@ export class FirstPersonCamera implements IUpdatable
 		const ch: any = r && r.characterCapsule !== undefined && r.controlledObject === undefined && r.world !== undefined ? r : null;
 		const onFoot = ch !== null && ch.occupyingSeat === null && ch.vehicleEntryInstance === null && ch.parent === w.graphicsWorld;
 		if (ch !== null && ch.modelContainer && !ch.modelContainer.visible && ch.occupyingSeat === null) ch.modelContainer.visible = true;
-		const wanted = this.enabled && ch !== null;
+		const wanted = this.enabled && ch !== null && w.realismStoryCinematic !== true;   // [X] story camera shots show the whole player (head too)
 		if (ch === null) this.blend = 0;            // free camera, vehicle camera, no player
 		else if (!paused) this.blend = approach(this.blend, wanted ? 1 : 0, dt / 0.22);
 		const fp = ch !== null && this.blend > 0.5;

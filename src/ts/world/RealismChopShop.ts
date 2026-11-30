@@ -16,7 +16,7 @@
  *     scratched (else x noVinFactor); hot (not resprayed) cars are refused (fence.hotPolicy 'refuse') or
  *     paid x hotFactor ('lowball', default). Police / sheriff cars and legit cars are refused. Selling
  *     gets you out, removes the car (realismOwnedCars.forget(id)) and pays cash (realismEconomy.earn(...,
- *     'cash')), plus a 'crime' event and heat.
+ *     'cash')), plus a 'crime' event.
  *
  * API (world as any).realismIllegal.chop = { spray, vin, fence (sites), quote(car), respray(car, rgb),
  *   scratchVin(car), sell(car) }
@@ -383,7 +383,7 @@ export class ChopShop
 		delete this.core.state.cars[s.id];
 		this.core.earnCash(s.price, 'Sold a car to the fence', 'Fence');
 		this.sold.push({ id: s.id, price: s.price });
-		this.core.crime('carSale', car ? car.position : null, this.core.cfg.heat.carSale);
+		this.core.crime('carSale', car ? car.position : null);   // [A] heat removed
 		this.core.toast('Sold for ' + money(s.price) + ' cash.');
 		this.core.save();
 	}

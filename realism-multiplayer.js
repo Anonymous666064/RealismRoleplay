@@ -70,14 +70,26 @@
 				if (c.name) this.name = String(c.name).slice(0, 16);
 				if (c.skinColor) this.skinColor = String(c.skinColor);
 				if (c.gender === 'female' || c.gender === 'male') this.gender = c.gender;
+				if (typeof c.charId === 'string') this.charId = c.charId.slice(0, 48);   // [Y]
 			} catch (e) { /* ignore */ }
+		},
+		// [Y] the Online pick of the Characters panel (RealismCharacters.ts): '' = this identity's own model
+		charId: '',
+		persist()
+		{
+			localStorage.setItem('rrmp_character', JSON.stringify({ name: this.name, skinColor: this.skinColor, gender: this.gender, charId: this.charId || '' }));
+		},
+		setCharId(id)
+		{
+			this.charId = typeof id === 'string' ? id.slice(0, 48) : '';
+			try { this.persist(); } catch (e) { /* private mode */ }
 		},
 		save(name, skin, gender)
 		{
 			this.name = String(name || 'Player').trim().slice(0, 16) || 'Player';
 			this.skinColor = skin || '#c68642';
 			this.gender = gender === 'female' ? 'female' : 'male';
-			localStorage.setItem('rrmp_character', JSON.stringify({ name: this.name, skinColor: this.skinColor, gender: this.gender }));
+			this.persist();   // [Y] keeps charId
 			const world = RRMP.world;
 			if (world && typeof world.realismSetPlayerGender === 'function') world.realismSetPlayerGender(this.gender);
 		},
@@ -207,6 +219,17 @@
 	// ======================================================================
 	//  Local player helpers
 	// ======================================================================
+	/** [Y] The Online pick of the Characters panel ('' = this identity's own model). */
+	function localCharId()
+	{
+		const w = RRMP.world;
+		const c = w && w.realismCharacters;
+		let id = '';
+		if (c && typeof c.currentId === 'function') { try { id = c.currentId('online'); } catch (e) { id = ''; } }
+		else id = identity.charId || '';
+		return id === 'player' ? '' : String(id || '').slice(0, 48);
+	}
+
 	function getLocalPlayer()
 	{
 		const w = RRMP.world;
@@ -316,6 +339,7 @@
 		const ch = getLocalPlayer();
 		if (!ch) { _lastPlayerRef = null; return; }
 		if (ch === _lastPlayerRef && ch.__rrmpSkin === identity.skinColor) return;
+		if (ch.__rrNoSkin === true) { _lastPlayerRef = null; return; }   // [Y] a picked character keeps its own colours
 		_lastPlayerRef = ch;
 		applySkinColor(identity.skinColor);
 	}
@@ -363,7 +387,7 @@
 
 	function applyRemoteSkin(rp)
 	{
-		if (!rp.model) return;
+		if (!rp.model || rp.noSkin) return;   // [Y] picked characters keep their own colours
 		rp.model.traverse((node) =>
 		{
 			if (!node.isMesh || !node.material) return;
@@ -379,17 +403,19 @@
 		if (!rp.model || !rp.modelHeight) return;
 		const settingsByGender = RRMP.world && RRMP.world.realismPlayerModelSettings || {};
 		const settings = settingsByGender[rp.gender] || {};
-		const height = Number(settings.height) > 0 ? Number(settings.height) : 1.7;
+		const height = rp.charHeight > 0 ? rp.charHeight : (Number(settings.height) > 0 ? Number(settings.height) : 1.7);   // [Y]
 		const modelScale = Number(settings.scale) > 0 ? clamp(Number(settings.scale), 0.01, 5) : 1;
 		const seatedScale = Number(settings.seatedScale) > 0 ? clamp(Number(settings.seatedScale), 0.01, 5) : 0.72;
 		const blend = clamp(Number(rp.seatBlend) || 0, 0, 1);
-		const scale = (height / rp.modelHeight) * modelScale * (1 + (seatedScale - 1) * blend);
+		// [v47] fit to the skinned (GPU) height when known: the config's unit scale (0.01 / 1) no longer matters
+		const unit = rp.skinH > 0 ? height / rp.skinH : (height / rp.modelHeight) * modelScale;
+		const scale = unit * (1 + (seatedScale - 1) * blend);
 		const y = Number.isFinite(Number(settings.y)) ? Number(settings.y) : 0;
 		const seatedY = Number.isFinite(Number(settings.seatedY)) ? Number(settings.seatedY) : 0;
 		const yOffset = y + (seatedY - y) * blend;
 		rp.model.scale.setScalar(scale);
-		rp.model.position.y = -0.57 * rp.modelScale - rp.modelMinY * scale + yOffset;
-		rp.label.position.y = height * modelScale * (1 + (seatedScale - 1) * blend) - 0.57 * rp.modelScale + yOffset + 0.1;
+		rp.model.position.y = -0.57 * rp.modelScale - (rp.skinH > 0 ? rp.skinMinY : rp.modelMinY) * scale + yOffset;
+		rp.label.position.y = (rp.skinH > 0 ? height : height * modelScale) * (1 + (seatedScale - 1) * blend) - 0.57 * rp.modelScale + yOffset + 0.1;
 	}
 
 	function setRemoteAnimation(rp, state)
@@ -422,11 +448,30 @@
 		}
 		const token = rp.modelRequest = (rp.modelRequest || 0) + 1;
 		rp.modelLoading = gender;
-		world.realismLoadPlayerModel(gender, (asset) =>
+		// [Y] a character picked in the Characters panel (payload charId); older clients send none: gender + skin
+		const chars = world.realismCharacters;
+		const charId = rp.charId || '';
+		const useChar = !!(charId && chars && typeof chars.buildModel === 'function' && chars.entry(charId));
+		const loadAsset = (done, failed) =>
 		{
-			if (remotePlayers[id] !== rp || rp.modelRequest !== token || rp.gender !== gender) return;
+			if (!useChar) { world.realismLoadPlayerModel(gender, done, failed); return; }
+			chars.buildModel(charId, done, () => { warn('remote character ' + charId + ' unavailable, using the gender model'); world.realismLoadPlayerModel(gender, done, failed); });
+		};
+		loadAsset((asset) =>
+		{
+			if (remotePlayers[id] !== rp || rp.modelRequest !== token || rp.gender !== gender || (rp.charId || '') !== charId)
+			{
+				if (asset && typeof asset.dispose === 'function') asset.dispose();
+				return;
+			}
 			const model = asset.scene;
-			cloneModelMaterials(model);
+			const charAsset = !!(asset && asset.entry);
+			if (!(charAsset && asset.entry.dress)) cloneModelMaterials(model);
+			else model.traverse((node) => { if (node.isMesh) node.frustumCulled = false; });
+			if (rp.modelDispose) { try { rp.modelDispose(); } catch (e) { /* ignore */ } }
+			rp.modelDispose = charAsset && typeof asset.dispose === 'function' ? asset.dispose : null;
+			rp.charHeight = charAsset && asset.entry.heightM > 0 ? asset.entry.heightM * (asset.entry.sizeMul || 1) : 0;
+			rp.noSkin = charAsset && asset.entry.source !== 'player';
 			model.updateMatrixWorld(true);
 			const bounds = new window.THREE.Box3().setFromObject(model);
 			const height = bounds.max.y - bounds.min.y;
@@ -446,6 +491,9 @@
 			rp.model = visual;
 			rp.modelHeight = height;
 			rp.modelMinY = bounds.min.y;
+			const sr = typeof window.RealismSkinRestBounds === 'function' ? window.RealismSkinRestBounds(model) : null;   // [v47]
+			rp.skinH = sr ? sr.height : 0;
+			rp.skinMinY = sr ? sr.minY : 0;
 			rp.animations = asset.animations || [];
 			rp.mixer = new window.THREE.AnimationMixer(model);
 			rp.animationState = null;
@@ -475,6 +523,7 @@
 			tx: Number(data.x) || 0, ty: Number(data.y) || 0, tz: Number(data.z) || 0,
 			tryaw: Number(data.ry) || 0, model: null, modelHeight: 0, modelMinY: 0,
 			mixer: null, animations: [], animationState: null, modelRequest: 0, modelLoading: null,
+			charId: typeof data.charId === 'string' ? data.charId.slice(0, 48) : '', charHeight: 0, noSkin: false, modelDispose: null,   // [Y]
 		};
 		loadRemotePlayerModel(data.id, rp, rp.gender);
 		log('remote player created:', (data.id || '').slice(0, 8), data.name, 'at', (data.x || 0).toFixed(1), (data.y || 0).toFixed(1), (data.z || 0).toFixed(1));
@@ -501,9 +550,11 @@
 			fitRemoteModel(rp);
 		}
 		const gender = normalizeGender(data.gender);
-		if (rp.gender !== gender)
+		const charId = typeof data.charId === 'string' ? data.charId.slice(0, 48) : '';   // [Y]
+		if (rp.gender !== gender || rp.charId !== charId)
 		{
 			rp.gender = gender;
+			rp.charId = charId;
 			loadRemotePlayerModel(data.id, rp, gender);
 		}
 		const modelScale = clamp(Number(data.modelScale) || rp.modelScale, 0.3, 3);
@@ -584,6 +635,7 @@
 		const w = RRMP.world;
 		if (w && w.graphicsWorld) w.graphicsWorld.remove(rp.group);
 		disposeRemoteGroup(rp.group);
+		if (rp.modelDispose) { try { rp.modelDispose(); } catch (e) { /* ignore */ } rp.modelDispose = null; }   // [Y]
 		delete remotePlayers[id];
 		for (const vehicleIdValue in remoteVehicleTargets)
 		{
@@ -662,6 +714,18 @@
 			const range = clamp(shot.range, 0, 250);
 			const damage = clamp(shot.damage, 0, 100);
 			const len = Math.hypot(direction.x, direction.y, direction.z);
+			// [merge] developer B's taser darts: no damage, the local player is tased (ragdoll + shake) instead
+			if (shot.status === 'tase' && range > 0 && len >= 0.0001)
+			{
+				const tdir = { x: direction.x / len, y: direction.y / len, z: direction.z / len };
+				const rs = RRMP.world && RRMP.world.realismStatus;
+				const me = getLocalPlayer();
+				if (rs && typeof rs.tase === 'function' && me && rayHitsLocalPlayer(origin, tdir, Math.min(range, 30)) !== null)
+				{
+					try { rs.tase(me, clamp(Number(shot.seconds) || 7, 0.5, 30)); } catch (e) { /* status system optional */ }
+				}
+				continue;
+			}
 			if (range <= 0 || damage <= 0 || len < 0.0001) continue;
 			const dir = { x: direction.x / len, y: direction.y / len, z: direction.z / len };
 			const distance = rayHitsLocalPlayer(origin, dir, range);
@@ -779,6 +843,7 @@
 				})
 				.on('broadcast', { event: 'shot' }, ({ payload }) => receiveShot(payload))
 				.on('broadcast', { event: 'death' }, ({ payload }) => receiveDeath(payload))
+				.on('broadcast', { event: 'social' }, ({ payload }) => receiveSocial(payload, this.server))   // [C] social / rideshare
 				.on('broadcast', { event: 'police_radio' }, ({ payload }) =>
 				{
 					if (!payload || payload.id === connId || !payload.id || !this.server || payload.serverId !== this.server.id) return;
@@ -850,6 +915,7 @@
 			return {
 				id: connId, name: identity.name, skin: identity.skinColor,
 				gender: tr.gender, modelScale: tr.modelScale, seatBlend: tr.seatBlend,
+				charId: localCharId(),   // [Y] older clients ignore it and use gender + skin
 				x: tr.x, y: tr.y, z: tr.z, ry: tr.ry, vehicle: tr.vehicle || null,
 			};
 		},
@@ -1055,6 +1121,46 @@
 		}
 		catch (e) { warn('police radio broadcast failed', e); return false; }
 	};
+
+	// [C] social / rideshare messages between players (texts, contacts, pick-ups, ride requests).
+	// payload: { id: senderConnId, name, serverId, to: connId | '*', kind, text?, x?, z?, ...small fields }
+	const socialListeners = [];
+	function receiveSocial(payload, server)
+	{
+		if (!payload || typeof payload.id !== 'string' || payload.id === connId || !server || payload.serverId !== server.id) return;
+		if (payload.to !== '*' && payload.to !== connId) return;
+		if (typeof payload.kind !== 'string' || payload.kind.length > 24) return;
+		if (typeof payload.timestamp !== 'number' || Math.abs(Date.now() - payload.timestamp) > 60000) return;
+		const safe = { from: payload.id.slice(0, 64), name: String(payload.name || 'Player').slice(0, 16), to: payload.to, kind: payload.kind,
+			text: typeof payload.text === 'string' ? payload.text.slice(0, 240) : '', x: +payload.x, z: +payload.z, data: payload.data && typeof payload.data === 'object' ? payload.data : null };
+		for (const listener of socialListeners.slice()) { try { listener(safe); } catch (e) { warn('social listener failed', e); } }
+	}
+	RRMP.onSocial = function (listener)
+	{
+		if (typeof listener !== 'function') return function () {};
+		socialListeners.push(listener);
+		return function () { const i = socialListeners.indexOf(listener); if (i >= 0) socialListeners.splice(i, 1); };
+	};
+	RRMP.sendSocial = function (message)
+	{
+		const channel = session.channel;
+		if (!channel || !session.connected || RRMP.stats.channelStatus !== 'SUBSCRIBED' || !session.server || !message || typeof message.kind !== 'string') return false;
+		const payload = {
+			id: connId, name: String(identity.name || 'Player').slice(0, 16), serverId: session.server.id, to: String(message.to || '*').slice(0, 64),
+			kind: message.kind.slice(0, 24), text: typeof message.text === 'string' ? message.text.slice(0, 240) : '',
+			x: isFinite(message.x) ? Math.round(message.x) : undefined, z: isFinite(message.z) ? Math.round(message.z) : undefined,
+			data: message.data && typeof message.data === 'object' ? message.data : undefined, timestamp: Date.now(),
+		};
+		try
+		{
+			const result = channel.send({ type: 'broadcast', event: 'social', payload: payload });
+			if (result && typeof result.catch === 'function') result.catch((e) => warn('social broadcast failed', e));
+			RRMP.stats.sent++;
+			return true;
+		}
+		catch (e) { warn('social broadcast failed', e); return false; }
+	};
+	// [C] end
 
 	window.addEventListener('beforeunload', () =>
 	{
@@ -1266,7 +1372,7 @@
 		{
 			this.closeModal();
 			const ov = el('div', 'rrmp-overlay'); const card = el('div', 'rrmp-card');
-			card.innerHTML = '<h2>Your Character</h2><p class="rrmp-sub">Used in Free Roam and Online. Saved on this browser.</p><div class="rrmp-row"><label>Name</label><input class="rrmp-input" id="rrmp-name" maxlength="16" value="' + esc(identity.name) + '" /></div><div class="rrmp-row"><label>Gender</label><select class="rrmp-input" id="rrmp-gender"><option value="male">Male</option><option value="female">Female</option></select></div><div class="rrmp-row"><label>Skin color</label><input class="rrmp-input" id="rrmp-color" type="color" value="' + esc(identity.skinColor) + '" style="flex:0 0 60px;height:38px;padding:2px" /></div><div class="rrmp-swatches" id="rrmp-swatches"></div><div class="rrmp-preview" id="rrmp-preview" style="background:' + esc(identity.skinColor) + '"></div><div class="rrmp-actions"><button class="rrmp-btn rrmp-ghost" id="rrmp-cancel">Cancel</button><button class="rrmp-btn rrmp-primary" id="rrmp-save">Save</button></div>';
+			card.innerHTML = '<h2>Your Character</h2><p class="rrmp-sub">Used in Free Roam and Online. Saved on this browser.</p><div class="rrmp-row"><label>Name</label><input class="rrmp-input" id="rrmp-name" maxlength="16" value="' + esc(identity.name) + '" /></div><div class="rrmp-row"><label>Gender</label><select class="rrmp-input" id="rrmp-gender"><option value="male">Male</option><option value="female">Female</option></select></div><div class="rrmp-row"><label>Skin color</label><input class="rrmp-input" id="rrmp-color" type="color" value="' + esc(identity.skinColor) + '" style="flex:0 0 60px;height:38px;padding:2px" /></div><div class="rrmp-swatches" id="rrmp-swatches"></div><div class="rrmp-preview" id="rrmp-preview" style="background:' + esc(identity.skinColor) + '"></div><div class="rrmp-row" id="rrmp-models"><label>Model</label><button class="rrmp-btn rrmp-ghost" id="rrmp-pick-free">Free Roam\u2026</button><button class="rrmp-btn rrmp-ghost" id="rrmp-pick-online">Online\u2026</button></div><div class="rrmp-actions"><button class="rrmp-btn rrmp-ghost" id="rrmp-cancel">Cancel</button><button class="rrmp-btn rrmp-primary" id="rrmp-save">Save</button></div>';
 			ov.appendChild(card); document.body.appendChild(ov); this.currentOverlay = ov; this.block(true);
 			const colorIn = $('#rrmp-color', card); const nameIn = $('#rrmp-name', card); const genderIn = $('#rrmp-gender', card); const preview = $('#rrmp-preview', card); const sw = $('#rrmp-swatches', card);
 			genderIn.value = identity.gender;
@@ -1279,6 +1385,15 @@
 			});
 			colorIn.addEventListener('input', () => { preview.style.background = colorIn.value; sw.querySelectorAll('.rrmp-sw').forEach((x) => x.classList.remove('sel')); });
 			$('#rrmp-cancel', card).addEventListener('click', (e) => { e.preventDefault(); this.closeModal(); });
+			// [Y] Characters panel (RealismCharacters.ts): play as a story / NPC character; the name stays this identity's
+			const chars = RRMP.world && RRMP.world.realismCharacters;
+			const pickRow = $('#rrmp-models', card);
+			if (!chars || typeof chars.openPicker !== 'function') { if (pickRow) pickRow.style.display = 'none'; }
+			else
+			{
+				$('#rrmp-pick-free', card).addEventListener('click', (e) => { e.preventDefault(); chars.openPicker('freeroam'); });
+				$('#rrmp-pick-online', card).addEventListener('click', (e) => { e.preventDefault(); chars.openPicker('online'); });
+			}
 			$('#rrmp-save', card).addEventListener('click', (e) => { e.preventDefault(); identity.save(nameIn.value, colorIn.value, genderIn.value); maintainSkin(); this.closeModal(); this.toast('Character saved'); });
 		},
 

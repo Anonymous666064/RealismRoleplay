@@ -4,10 +4,15 @@
  * Start / home screen, pause menu, Settings (shared by both), Controls help and the shared
  * UI flags other systems use.
  *
- *  - The start screen shows as soon as the page opens (title, loading progress, Play,
- *    Settings, Controls). The world is paused behind it (time scale 0) and not drawn.
- *  - Esc (or losing pointer lock while playing) opens the pause menu: Resume, Settings,
- *    Controls, Quit to title. Play / Resume grab the mouse again.
+ *  - [Z] The GTA-style title flow (src/ts/ui/TitleScreen.ts) shows as soon as the page opens: boot logo,
+ *    "press Enter", loading (real progress), display setup (first run), main menu (Story Mode, Free Roam,
+ *    Online, Settings, Characters). The world is paused behind it (time scale 0) and not drawn.
+ *  - [Z] Esc (or losing pointer lock while playing) opens the GTA IV-like pause menu (src/ts/ui/PauseMenu.ts):
+ *    tabs MAP / STORY / STATS / GAME / AUDIO / DISPLAY / GRAPHICS / CONTROLS. Play / Resume grab the mouse again.
+ *  - [Z] A hidden legacy `.rr-start .rr-menu` (Play / Settings / Controls) stays in the DOM: realism-multiplayer.js
+ *    injects its Online / Character buttons there and StoryMode.ts its Story Mode button; the new main menu
+ *    proxies them (no duplicates on screen).
+ *  - [Z] addPauseButton(label, onClick, visibleFn) adds an entry to the pause menu's GAME tab.
  *  - Settings apply live through RealismPerformance / RealismDayNight and are saved to
  *    localStorage (RealismSettingsStore), re-applied on the next load.
  *  - P opens the phone (RealismPhone).
@@ -28,7 +33,14 @@ import { RealismCtx } from './RealismContext';
 import { RealismDayNight } from './RealismDayNight';
 import { RealismPhone } from './RealismPhone';
 import { SavedSettings, readSaved, writeSaved, clearSaved } from './RealismSettingsStore';
+import { getMature } from './RealismMature';   // [N] Mature content (18+) gate
 import { detectPreset } from './RealismConfig';
+import { injectMenuStyles } from '../ui/MenuStyles';
+import { TitleScreen } from '../ui/TitleScreen';
+import { PauseMenu } from '../ui/PauseMenu';
+import { h, clear, readDisplay, writeDisplay, clampText } from '../ui/MenuKit';
+import { ensureRealismInput } from '../ui/RealismInput';   // [AF] touch controls + gamepad
+import { CONTROLS_HELP } from '../ui/RealismInputCore';
 
 type UIState = 'start' | 'playing' | 'paused';
 
@@ -83,7 +95,7 @@ export class RealismUI implements IUpdatable
 	public saved: SavedSettings;
 
 	private owners: { [owner: string]: boolean } = {};
-	private loaded = false;
+	public loaded = false;
 	private loadingManager: any = null;
 	private prevTimeScale = 1;
 	private contextControls: any[] = [];
@@ -99,14 +111,25 @@ export class RealismUI implements IUpdatable
 
 	private root: HTMLElement = null;
 	private startEl: HTMLElement = null;
-	private pauseEl: HTMLElement = null;
+	public pauseEl: HTMLElement = null;
 	private settingsEl: HTMLElement = null;
 	private settingsBody: HTMLElement = null;
-	private controlsEl: HTMLElement = null;
 	private playBtn: HTMLElement = null;
 	private settingsBtn: HTMLElement = null;
-	private progressBar: HTMLElement = null;
-	private progressText: HTMLElement = null;
+	// [Z] new menus
+	public title: TitleScreen = null;
+	public pauseMenu: PauseMenu = null;
+	/** Hidden `.rr-start .rr-menu`: realism-multiplayer.js / StoryMode.ts inject their start buttons here. */
+	public legacyMenu: HTMLElement = null;
+	/** Seconds played this session (real time, only while playing). Shown in the pause menu's STATS. */
+	public playSeconds = 0;
+	/** Branch Y's character picker is open (opened from a menu, until its onClose). */
+	public pickerOpen = false;
+	/** [XYZ] StoryMode (branch Y) adds no Characters / Restart Mission / New Game pause buttons: the GAME tab has them. */
+	public ownsStoryButtons = true;
+	private cats: { id: string; label: string; el: HTMLElement }[] = [];
+	private controlsBody: HTMLElement = null;
+	private brightnessBase = 0.55;
 
 	constructor(world: any)
 	{
@@ -120,7 +143,13 @@ export class RealismUI implements IUpdatable
 		world.realismNPCDensity = typeof this.saved.npcDensity === 'number' ? Math.max(0, Math.min(2, this.saved.npcDensity)) : 1;
 		world.realismSkipRender = true;   // nothing to draw behind the opaque start screen
 
-		try { this.buildDOM(); }
+		try
+		{
+			const pc: any = typeof window !== 'undefined' && (window as any).REALISM_CONFIG ? (window as any).REALISM_CONFIG.performance : null;
+			if (pc && typeof pc.brightness === 'number' && pc.brightness > 0) this.brightnessBase = pc.brightness;
+		}
+		catch (e) { /* no config */ }
+		try { injectMenuStyles(); this.buildDOM(); this.applyTextScale(clampText(Number(readDisplay().textScale) || 1)); }
 		catch (e) { console.warn('[Realism] UI could not be built', e); }
 
 		this.setBlocking('startScreen', true);
@@ -140,6 +169,8 @@ export class RealismUI implements IUpdatable
 
 		try { UIManager.setDevPanelVisible(this.saved.devPanel === true); } catch (e) { /* no dat.GUI */ }
 		world.registerUpdatable(this);
+		// [AF] touch controls (phones / tablets) and gamepads: up before the title screen so both work in the menus
+		try { ensureRealismInput(world); } catch (e) { console.warn('[Realism] touch / gamepad input unavailable', e); }
 	}
 
 	// ------------------------------------------------------------------ flags
@@ -204,7 +235,6 @@ export class RealismUI implements IUpdatable
 		catch (e) { console.warn('[Realism] Phone could not be built', e); }
 		try { this.buildSettings(); } catch (e) { console.warn('[Realism] Settings could not be built', e); }
 		if (this.settingsBtn) this.settingsBtn.removeAttribute('disabled');
-		if (this.progressText) this.progressText.textContent = 'Loading characters and vehicles...';
 	}
 
 	private onLoaded(): void
@@ -215,8 +245,6 @@ export class RealismUI implements IUpdatable
 			this.playBtn.removeAttribute('disabled');
 			this.playBtn.textContent = this.played ? 'Continue' : 'Play';
 		}
-		if (this.progressBar) this.progressBar.style.width = '100%';
-		if (this.progressText) this.progressText.textContent = 'Ready';
 		// draw a few frames hidden behind the start screen so shaders compile before Play
 		this.world.realismSkipRender = false;
 		setTimeout(() => { if (this.state === 'start') this.world.realismSkipRender = true; }, 600);
@@ -234,22 +262,25 @@ export class RealismUI implements IUpdatable
 	/** Polls the loading progress and keeps the phone clock ticking. */
 	public update(timeStep: number, unscaledTimeStep: number): void
 	{
+		if (this.state === 'playing') this.playSeconds += unscaledTimeStep || 0;
 		this.uiAcc += unscaledTimeStep || 0;
 		if (this.uiAcc < 0.25) return;
+		const dt = this.uiAcc;
 		this.uiAcc = 0;
-		if (!this.loaded && this.loadingManager && this.progressBar)
-		{
-			const list: any[] = this.loadingManager.loadingTracker || [];
-			if (list.length > 0)
-			{
-				let f = 0;
-				for (const e of list) f += e.progress || 0;
-				const pct = Math.round(30 + 70 * f / list.length);
-				this.progressBar.style.width = pct + '%';
-				if (this.progressText) this.progressText.textContent = 'Loading ' + pct + '%';
-			}
-		}
+		// [Z] title screen: loading progress, tips, main menu buttons (Online state). Never while playing.
+		if (this.state === 'start' && this.title && this.title.visible) this.title.tick(dt);
 		if (this.phone) this.phone.tick();
+	}
+
+	/** [Z] Real world loading progress 0..1: 1 only once the loading manager finished (onLoaded). */
+	public loadProgress(): number
+	{
+		if (this.loaded) return 1;
+		if (!this.loadingManager) return 0.05;   // the county is being generated (one synchronous step)
+		const list: any[] = this.loadingManager.loadingTracker || [];
+		let f = 0;
+		if (list.length > 0) { for (const e of list) f += e.progress || 0; f /= list.length; }
+		return Math.min(0.99, 0.3 + 0.69 * f);
 	}
 
 	// ------------------------------------------------------------------ Sketchbook controls list
@@ -258,7 +289,7 @@ export class RealismUI implements IUpdatable
 	public setContextControls(list: any[]): void
 	{
 		this.contextControls = list || [];
-		if (this.controlsEl && this.controlsEl.style.display !== 'none') this.renderControls();
+		if (this.controlsBody && (this.controlsBody as any).parentNode) this.renderControls();
 	}
 
 	// ------------------------------------------------------------------ states
@@ -267,8 +298,9 @@ export class RealismUI implements IUpdatable
 	{
 		if (!this.loaded || this.state !== 'start') return;
 		this.played = true;
-		this.show(this.startEl, false);
 		this.closeSubpages();
+		if (this.title) this.title.hide();
+		else this.show(this.startEl, false);
 		this.setBlocking('startScreen', false);
 		this.state = 'playing';
 		this.refreshFlags();
@@ -287,7 +319,8 @@ export class RealismUI implements IUpdatable
 		this.prevTimeScale = this.world.timeScaleTarget > 0 ? this.world.timeScaleTarget : 1;
 		this.world.setTimeScale(0);
 		this.setBlocking('pauseMenu', true);
-		this.show(this.pauseEl, true);
+		if (this.pauseMenu) this.pauseMenu.open('game');
+		else this.show(this.pauseEl, true);
 		this.exitLock();
 	}
 
@@ -295,7 +328,8 @@ export class RealismUI implements IUpdatable
 	{
 		if (this.state !== 'paused') return;
 		this.closeSubpages();
-		this.show(this.pauseEl, false);
+		if (this.pauseMenu) this.pauseMenu.close();
+		else this.show(this.pauseEl, false);
 		this.setBlocking('pauseMenu', false);
 		this.state = 'playing';
 		this.refreshFlags();
@@ -303,73 +337,170 @@ export class RealismUI implements IUpdatable
 		this.requestLock();
 	}
 
+	/** Back to the title's main menu (Story Mode / Free Roam / Online ...). */
 	public quitToTitle(): void
 	{
 		if (this.state !== 'paused') return;
 		this.closeSubpages();
-		this.show(this.pauseEl, false);
+		if (this.pauseMenu) this.pauseMenu.close();
+		else this.show(this.pauseEl, false);
 		this.setBlocking('pauseMenu', false);
 		this.state = 'start';
 		this.refreshFlags();
 		this.setBlocking('startScreen', true);
 		if (this.playBtn) this.playBtn.textContent = 'Continue';
-		this.show(this.startEl, true);
+		if (this.title) this.title.showTitle();
+		else this.show(this.startEl, true);
 		this.world.realismSkipRender = true;
 		this.exitLock();
 	}
 
-	/** Settings from the phone: pause the game and open Settings on top of the pause menu. */
+	/** Settings from the phone: pause the game and open the pause menu's GRAPHICS tab. */
 	public openSettingsFromPhone(): void
 	{
 		if (this.state === 'playing') this.openPause();
 		if (this.state === 'paused') this.openSettings('pause');
 	}
 
-	public openSettings(from: string): void
+	/** 'start': the title's settings window. 'pause': the pause menu's GRAPHICS tab. */
+	public openSettings(from: string, cat?: string): void
 	{
-		if (!this.settingsEl || !this.ctx) return;
+		if (!this.hasSettings()) return;
 		this.settingsFrom = from;
 		this.refreshSettings();
-		this.show(from === 'start' ? this.startEl : this.pauseEl, false);
-		this.show(this.settingsEl, true);
+		if (from !== 'start' && this.state === 'paused' && this.pauseMenu) { this.pauseMenu.setTab(cat || 'graphics'); return; }
+		if (!this.title) return;
+		this.title.openSettings(cat);
 		this.setBlocking('settings', true);
 	}
 
 	public closeSettings(): void
 	{
-		if (!this.settingsEl || this.settingsEl.style.display === 'none') return;
-		this.show(this.settingsEl, false);
+		if (!this.title || !this.title.settingsOpen) return;
+		this.title.closeSettings();
+		this.unmountCategories();
 		this.setBlocking('settings', false);
 		this.flushSave();
-		this.show(this.settingsFrom === 'start' ? this.startEl : this.pauseEl, true);
 		this.settingsFrom = null;
 	}
 
 	public openControls(from: string): void
 	{
-		if (!this.controlsEl) return;
 		this.controlsFrom = from;
-		this.renderControls();
-		this.show(from === 'start' ? this.startEl : this.pauseEl, false);
-		this.show(this.controlsEl, true);
+		if (from !== 'start' && this.state === 'paused' && this.pauseMenu) { this.pauseMenu.setTab('controls'); return; }
+		if (!this.title) return;
+		this.title.openSettings('controls');
+		this.setBlocking('settings', true);
 	}
 
-	public closeControls(): void
-	{
-		if (!this.controlsEl || this.controlsEl.style.display === 'none') return;
-		this.show(this.controlsEl, false);
-		this.show(this.controlsFrom === 'start' ? this.startEl : this.pauseEl, true);
-		this.controlsFrom = null;
-	}
+	public closeControls(): void { this.closeSettings(); this.controlsFrom = null; }
 
 	private closeSubpages(): void
 	{
-		if (this.settingsEl && this.settingsEl.style.display !== 'none') { this.show(this.settingsEl, false); this.flushSave(); }
-		if (this.controlsEl) this.show(this.controlsEl, false);
+		if (this.title && this.title.settingsOpen) { this.title.closeSettings(); this.flushSave(); }
+		this.unmountCategories();
 		this.setBlocking('settings', false);
 		this.settingsFrom = null;
 		this.controlsFrom = null;
 	}
+
+	// ------------------------------------------------------------------ [Z] menu helpers (title + pause)
+
+	/** Branch Y's API: an extra entry in the pause menu's GAME tab, visible when visibleFn() (checked on open). */
+	public addPauseButton(label: string, onClick: () => void, visibleFn?: () => boolean): HTMLElement
+	{
+		return this.pauseMenu ? this.pauseMenu.addButton(label, onClick, visibleFn) : null;
+	}
+
+	/** A button realism-multiplayer.js put into the hidden legacy start menu ('online' / 'character'). */
+	public legacyAct(act: string): any
+	{
+		const m: any = this.legacyMenu;
+		return m && m.querySelector ? m.querySelector('[data-act="' + act + '"]') : null;
+	}
+
+	/** In an online multiplayer session (realism-multiplayer.js). */
+	public isOnline(): boolean
+	{
+		try { const mp: any = typeof window !== 'undefined' ? (window as any).RRMP : null; return !!(mp && mp.session && mp.session.connected); }
+		catch (e) { return false; }
+	}
+
+	public characterMode(): string { return this.isOnline() ? 'online' : (this.world.realismStoryMode ? 'story' : 'freeroam'); }
+
+	/** Characters: branch Y's picker (z-index 10050, above the menus), else the multiplayer Character modal. */
+	public openCharacters(mode: string): void
+	{
+		const rc = this.world.realismCharacters;
+		if (rc && typeof rc.openPicker === 'function')
+		{
+			this.pickerOpen = true;
+			try { rc.openPicker(mode, () => { this.pickerOpen = false; }); }
+			catch (e) { this.pickerOpen = false; console.warn('[Realism] character picker failed', e); }
+			return;
+		}
+		const b = this.legacyAct('character');
+		if (b && !b.disabled && typeof b.click === 'function') { b.click(); return; }
+		if (this.title) this.title.toast.show('Characters are not available');
+	}
+
+	public hasSettings(): boolean { return !!this.ctx && this.cats.length > 0; }
+
+	public settingsCategories(): { id: string; label: string }[] { return this.cats.map((c) => ({ id: c.id, label: c.label })); }
+
+	/** Moves one settings category into `parent` (title window content / pause detail panel). */
+	public mountCategory(id: string, parent: any): void
+	{
+		const c = this.cats.filter((x) => x.id === id)[0];
+		if (!c || !parent) return;
+		clear(parent);
+		if (id === 'controls') this.renderControls();
+		this.refreshSettings();
+		parent.appendChild(c.el);
+	}
+
+	public unmountCategories(): void
+	{
+		for (const c of this.cats) { const p: any = (c.el as any).parentNode; if (p && typeof p.removeChild === 'function') p.removeChild(c.el); }
+	}
+
+	/** Display brightness in % of realism-config.js's performance.brightness (same value as the Graphics setting before). */
+	public brightnessPct(): number
+	{
+		const cur = this.ctx ? Number((this.ctx.cfg as any).performance.brightness) : Number(this.saved.brightness);
+		const v = isFinite(cur) && cur > 0 ? cur : this.brightnessBase;
+		return Math.round(v / this.brightnessBase * 100);
+	}
+
+	/** Scene brightness (material colour, set once: no per-frame cost). */
+	public setBrightnessPct(pct: number): void
+	{
+		if (!isFinite(pct)) return;
+		const v = Math.max(0.1, Math.min(1.5, this.brightnessBase * pct / 100));
+		const perf = this.world.realismPerformance;
+		if (perf && typeof perf.setBrightness === 'function') { try { perf.setBrightness(v); } catch (e) { /* not built yet */ } }
+		else if (this.ctx) (this.ctx.cfg as any).performance.brightness = v;
+		this.saved.brightness = v;
+		this.scheduleSave();
+	}
+
+	public applyTextScale(t: number): void
+	{
+		const st: any = this.root ? this.root.style : null;
+		if (st && typeof st.setProperty === 'function') st.setProperty('--rrz-text', String(t));
+	}
+
+	/** Menu text size 0.8..1.5 (localStorage 'realism.display.v1'). */
+	public setTextScale(t: number): void
+	{
+		const v = clampText(t);
+		this.applyTextScale(v);
+		const d = readDisplay();
+		d.textScale = v;
+		writeDisplay(d);
+	}
+
+	public saveSettingsNow(): void { this.flushSave(); }
 
 	// ------------------------------------------------------------------ pointer lock / keys
 
@@ -411,18 +542,42 @@ export class RealismUI implements IUpdatable
 		const t: any = e.target;
 		if (t && (t.isContentEditable || t.tagName === 'TEXTAREA' || (t.tagName === 'INPUT' && t.type === 'text'))) return;
 		const consume = () => { e.preventDefault(); e.stopPropagation(); };
+		if ((this.world as any).realismModalOpen === true) return;   // [Y] a modal above the menus (Characters picker) owns the keys
+		if (this.state !== 'playing')
+		{
+			// [Z] title / pause menus. Branch Y's picker, the multiplayer modals etc. keep their own keys.
+			if (this.pickerOpen)
+			{
+				const rc = this.world.realismCharacters;
+				const open = rc && typeof rc.isOpen === 'function' ? rc.isOpen() : (rc && typeof rc.isPickerOpen === 'function' ? rc.isPickerOpen() : true);
+				if (!open) this.pickerOpen = false;
+			}
+			if (this.pickerOpen || this.blockedByOthers(['startScreen', 'pauseMenu', 'settings'])) return;
+			if (e.code === 'Escape')
+			{
+				consume();
+				if (this.state === 'paused')
+				{
+					if (now() - this.pauseOpenedAt < 350) return;   // the same Esc that released the mouse
+					if (this.pauseMenu && this.pauseMenu.confirm.isOpen) { this.pauseMenu.confirm.close(); return; }
+					this.resume();
+					return;
+				}
+				if (this.title) this.title.key(e);
+				return;
+			}
+			const used = this.state === 'paused' ? !!(this.pauseMenu && this.pauseMenu.key(e)) : !!(this.title && this.title.key(e));
+			if (used) consume();
+			return;
+		}
 		if (e.code === 'Escape')
 		{
 			consume();
-			if (now() - this.pauseOpenedAt < 350) return;   // the same Esc that released the mouse
-			if (this.controlsEl && this.controlsEl.style.display !== 'none') this.closeControls();
-			else if (this.settingsEl && this.settingsEl.style.display !== 'none') this.closeSettings();
-			else if (this.state === 'paused') this.resume();
-			else if (this.phone && this.phone.isOpen) this.phone.close(true);
-			else if (this.state === 'playing' && !this.blockedByOthers([])) this.openPause();
+			if (now() - this.pauseOpenedAt < 350) return;
+			if (this.phone && this.phone.isOpen) this.phone.close(true);
+			else if (!this.blockedByOthers([])) this.openPause();
 			return;
 		}
-		if (this.state !== 'playing') return;
 		if (e.code === 'KeyP' && !e.repeat && !e.ctrlKey && !e.altKey && !e.metaKey)
 		{
 			if (!this.phone || this.blockedByOthers(['phone'])) return;
@@ -446,101 +601,71 @@ export class RealismUI implements IUpdatable
 		root.id = 'rr-ui';
 		this.root = root;
 
-		const start = document.createElement('div');
-		start.className = 'rr-screen rr-start';
-		start.innerHTML =
-			'<div class="rr-start-bg"></div>' +
-			'<div class="rr-start-inner">' +
-				'<div class="rr-subtitle">Realism Roleplay</div>' +
-				'<h1 class="rr-title">San Verano County</h1>' +
-				'<div class="rr-menu">' +
-					'<button class="rr-btn rr-primary" data-act="play" disabled>Loading...</button>' +
-					'<button class="rr-btn" data-act="settings" disabled>Settings</button>' +
-					'<button class="rr-btn" data-act="controls">Controls</button>' +
-				'</div>' +
-				'<div class="rr-progress"><div class="rr-progress-bar"></div></div>' +
-				'<div class="rr-progress-text">Building San Verano County...</div>' +
-				'<div class="rr-hint">P: phone &nbsp;|&nbsp; Esc: pause</div>' +
-			'</div>';
-		root.appendChild(start);
-		this.startEl = start;
+		// [Z] Hidden legacy start menu, FIRST in #rr-ui: realism-multiplayer.js looks up the first `.rr-menu` and
+		// injects Online / Character there, StoryMode.ts injects Story Mode into `.rr-start .rr-menu`. The new main
+		// menu proxies those buttons, so nothing shows twice.
+		const legacy = document.createElement('div');
+		legacy.className = 'rr-screen rr-start rrz-legacy';
+		legacy.style.display = 'none';
+		legacy.setAttribute('aria-hidden', 'true');
+		const lmenu = h('div', 'rr-menu');
+		const lb = (act: string, text: string) => { const b = h('button', 'rr-btn', text); b.setAttribute('data-act', act); lmenu.appendChild(b); return b; };
+		this.playBtn = lb('play', 'Loading...');
+		this.playBtn.setAttribute('disabled', '');
+		this.settingsBtn = lb('settings', 'Settings');
+		this.settingsBtn.setAttribute('disabled', '');
+		const lc = lb('controls', 'Controls');
+		legacy.appendChild(lmenu);
+		root.appendChild(legacy);
+		this.legacyMenu = lmenu;
+		const on = (b: any, fn: () => void) => { if (b) b.addEventListener('click', (ev: Event) => { if (ev && ev.preventDefault) ev.preventDefault(); fn(); }); };
+		on(this.playBtn, () => this.play());
+		on(this.settingsBtn, () => this.openSettings('start'));
+		on(lc, () => this.openControls('start'));
 
+		// [Z] title flow + settings window
+		this.title = new TitleScreen(this, root);
+		this.startEl = this.title.el;
+		this.settingsEl = this.title.settingsEl;
+
+		// [Z] pause menu (pauseEl keeps class rr-pause and a .rr-menu with [data-act="quit"] for StoryMode)
 		const pause = document.createElement('div');
-		pause.className = 'rr-screen rr-pause';
 		pause.style.display = 'none';
-		pause.innerHTML =
-			'<div class="rr-card">' +
-				'<h2 class="rr-card-title">Paused</h2>' +
-				'<div class="rr-menu">' +
-					'<button class="rr-btn rr-primary" data-act="resume">Resume</button>' +
-					'<button class="rr-btn" data-act="map">Map</button>' +
-					'<button class="rr-btn" data-act="settings">Settings</button>' +
-					'<button class="rr-btn" data-act="controls">Controls</button>' +
-					'<button class="rr-btn rr-danger" data-act="quit">Quit to title</button>' +
-				'</div>' +
-			'</div>';
 		root.appendChild(pause);
 		this.pauseEl = pause;
-
-		const settings = document.createElement('div');
-		settings.className = 'rr-screen rr-settings';
-		settings.style.display = 'none';
-		settings.innerHTML =
-			'<div class="rr-card rr-wide">' +
-				'<div class="rr-card-head"><h2 class="rr-card-title">Settings</h2><button class="rr-btn rr-small" data-act="back">Back</button></div>' +
-				'<div class="rr-settings-body"></div>' +
-			'</div>';
-		root.appendChild(settings);
-		this.settingsEl = settings;
-		this.settingsBody = settings.querySelector('.rr-settings-body') as HTMLElement;
-
-		const controls = document.createElement('div');
-		controls.className = 'rr-screen rr-controls';
-		controls.style.display = 'none';
-		controls.innerHTML =
-			'<div class="rr-card rr-wide">' +
-				'<div class="rr-card-head"><h2 class="rr-card-title">Controls</h2><button class="rr-btn rr-small" data-act="back">Back</button></div>' +
-				'<div class="rr-controls-body"></div>' +
-			'</div>';
-		root.appendChild(controls);
-		this.controlsEl = controls;
+		this.pauseMenu = new PauseMenu(this, pause);
 
 		document.body.appendChild(root);
-
-		this.playBtn = start.querySelector('[data-act="play"]') as HTMLElement;
-		this.settingsBtn = start.querySelector('[data-act="settings"]') as HTMLElement;
-		this.progressBar = start.querySelector('.rr-progress-bar') as HTMLElement;
-		this.progressText = start.querySelector('.rr-progress-text') as HTMLElement;
-		if (this.progressBar) this.progressBar.style.width = '8%';
-
-		const on = (parent: HTMLElement, act: string, fn: () => void) =>
-		{
-			const b = parent.querySelector('[data-act="' + act + '"]');
-			if (b) b.addEventListener('click', (ev: Event) => { ev.preventDefault(); fn(); });
-		};
-		on(start, 'play', () => this.play());
-		on(start, 'settings', () => this.openSettings('start'));
-		on(start, 'controls', () => this.openControls('start'));
-		on(pause, 'resume', () => this.resume());
-		on(pause, 'map', () => { this.resume(); const mm = this.world.realismMinimap; if (mm && typeof mm.openBigMap === 'function') mm.openBigMap(true); });   // full-screen map (RealismMinimap)
-		on(pause, 'settings', () => this.openSettings('pause'));
-		on(pause, 'controls', () => this.openControls('pause'));
-		on(pause, 'quit', () => this.quitToTitle());
-		on(settings, 'back', () => this.closeSettings());
-		on(controls, 'back', () => this.closeControls());
 	}
 
 	private renderControls(): void
 	{
-		const body = this.controlsEl ? this.controlsEl.querySelector('.rr-controls-body') : null;
+		const body: any = this.controlsBody;
 		if (!body) return;
 		const ctx = this.contextControls && this.contextControls.length ? this.contextControls : STATIC_CONTROLS;
+		let extra = '';
+		// [AF] controller / touch layouts (shown when a controller is connected / on a touch device)
+		const inp = this.world.realismInput;
+		if (inp && (inp.padConnected || inp.mode === 'gamepad'))
+			extra += '<h3 class="rr-section">Controller (Xbox / PlayStation)</h3>' + controlsHTML(CONTROLS_HELP.map((r) => ({ keys: [r[2]], desc: r[0] + '   (PlayStation: ' + r[3] + ')' })));
+		if (inp && typeof inp.touchAllowed === 'function' && inp.touchAllowed())
+			extra += '<h3 class="rr-section">Touch</h3>' + controlsHTML(CONTROLS_HELP.map((r) => ({ keys: [r[4]], desc: r[0] })));
 		body.innerHTML =
 			'<h3 class="rr-section">On foot / current vehicle</h3>' + controlsHTML(ctx) +
-			'<h3 class="rr-section">Menus</h3>' + controlsHTML(MENU_CONTROLS);
+			'<h3 class="rr-section">Menus</h3>' + controlsHTML(MENU_CONTROLS) + extra;
 	}
 
 	// ------------------------------------------------------------------ settings
+
+	/** [Z] Starts a settings category (a sidebar entry in the title's settings window, a list entry in the pause tabs). */
+	private category(id: string, label: string): HTMLElement
+	{
+		const el: HTMLElement = h('div', 'rrz-catbody');
+		el.setAttribute('data-cat', id);
+		this.cats.push({ id: id, label: label, el: el });
+		this.settingsBody = el;
+		return el;
+	}
 
 	private section(title: string): void
 	{
@@ -657,13 +782,21 @@ export class RealismUI implements IUpdatable
 
 	private buildSettings(): void
 	{
-		if (!this.settingsBody) return;
+		if (typeof document === 'undefined' || !document.createElement) return;
 		const w = this.world, cfg: any = this.ctx.cfg, sv = this.saved;
 		const perf = () => w.realismPerformance;
 		const m = (v: number) => Math.round(v) + ' m';
 		this.rows = [];
-		this.settingsBody.innerHTML = '';
+		this.unmountCategories();
+		this.cats = [];
 
+		// [Z] Display: brightness (the scene brightness, in % of realism-config.js) + menu text size
+		this.category('display', 'Display');
+		this.section('Display');
+		this.slider('Brightness', 20, 200, 5, () => this.brightnessPct(), (v) => this.setBrightnessPct(v), (v) => Math.round(v) + '%');
+		this.slider('Text size', 0.8, 1.5, 0.1, () => clampText(Number(readDisplay().textScale) || 1), (v) => this.setTextScale(v), (v) => clampText(v).toFixed(1) + 'x');
+
+		this.category('graphics', 'Graphics');
 		this.section('Graphics');
 		const auto = detectPreset();
 		this.select('Quality preset', [['auto', 'Auto (' + auto + ')'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['ultra', 'Ultra']],
@@ -672,7 +805,6 @@ export class RealismUI implements IUpdatable
 		this.toggle('Auto-adjust to hold target FPS', () => cfg.performance.adaptive !== false, (v) => { if (perf()) perf().setAdaptive(v); sv.adaptive = v; });
 		this.slider('Target FPS', 20, 60, 5, () => cfg.performance.targetFps || 30, (v) => { if (perf()) perf().setTargetFps(v); sv.targetFps = v; }, (v) => v + ' fps');
 		this.slider('Render scale', 0.5, 2, 0.05, () => this.perfValue('pixelRatio'), (v) => this.setPerf('pixelRatio', v), (v) => Math.round(v * 100) + '%');
-		this.slider('Brightness', 0.2, 1.2, 0.05, () => cfg.performance.brightness || 0.55, (v) => { if (perf()) perf().setBrightness(v); sv.brightness = v; });
 		this.toggle('Realtime shadows', () => !!this.perfValue('shadows'), (v) => this.setPerf('shadows', v));
 		this.toggle('Baked shadows (next load)', () => !!this.perfValue('bakedShadows'), (v) => this.setPerf('bakedShadows', v));
 		this.toggle('Anti-aliasing (FXAA)', () => !!this.perfValue('fxaa'), (v) => this.setPerf('fxaa', v));
@@ -680,6 +812,7 @@ export class RealismUI implements IUpdatable
 		this.slider('Point lights', 0, 16, 1, () => this.perfValue('pointLights'), (v) => this.setPerf('pointLights', v));
 		this.toggle('Show FPS', () => cfg.performance.showFps !== false, (v) => { if (perf()) perf().setShowFps(v); sv.showFps = v; });
 
+		this.category('view', 'View distance');
 		this.section('View distance / LOD');
 		this.slider('View distance', 250, 1000, 25, () => this.perfValue('viewDistance'), (v) => this.setPerf('viewDistance', v), m);
 		this.slider('Building distance', 100, 1000, 25, () => this.perfValue('buildingDistance'), (v) => this.setPerf('buildingDistance', v), m);
@@ -687,9 +820,13 @@ export class RealismUI implements IUpdatable
 		this.slider('Detail distance (props)', 30, 400, 10, () => this.perfValue('detailDistance'), (v) => this.setPerf('detailDistance', v), m);
 		this.toggle('Interiors', () => !!this.perfValue('interiors'), (v) => this.setPerf('interiors', v));
 		this.slider('Interior distance', 10, 80, 2, () => this.perfValue('interiorDistance'), (v) => this.setPerf('interiorDistance', v), m);
+		// [AB] ez-tree procedural trees (realism-config.js graphics.proceduralTrees sets the start value)
+		const pt = (): any => (this.world as any).realismTrees;
+		if (pt()) this.toggle('Procedural trees (ez-tree)', () => !!pt() && pt().active, (v) => { if (pt()) { if (v) pt().enable(); else pt().disable(); } });
 		this.slider('Detailed tree models nearby', 0, 40, 1, () => cfg.vegetation.nearModels, (v) => this.setTreeLOD(v, undefined));
 		this.slider('Detailed tree distance', 20, 300, 10, () => cfg.vegetation.nearDistance, (v) => this.setTreeLOD(undefined, v), m);
 
+		this.category('world', 'World');
 		this.section('World');
 		this.slider('NPC density', 0, 2, 0.1, () => w.realismNPCDensity, (v) => { this.applyNPCDensity(v); sv.npcDensity = v; }, (v) => Math.round(v * 100) + '%');
 		const dn = () => this.dayNight;
@@ -697,7 +834,11 @@ export class RealismUI implements IUpdatable
 		this.toggle('Day / night cycle', () => dn() ? dn().settings.enabled : true, (v) => { if (dn()) dn().setEnabled(v); dnSaved().enabled = v; });
 		this.slider('Day length', 2, 120, 1, () => dn() ? dn().settings.cycleMinutes : 24, (v) => { if (dn()) dn().setCycleMinutes(v); dnSaved().cycleMinutes = v; }, (v) => v + ' min');
 		this.slider('Time of day', 0, 23.75, 0.25, () => dn() ? Math.round(dn().hour * 4) / 4 % 24 : 12, (v) => { if (dn()) dn().setHour(v); dnSaved().hour = v; }, (v) => RealismDayNight.format(v));
+		// [AC] stylised sky (live) and the colour grade (baked into the shaders: next load)
+		const gSaved = () => ((sv as any).graphics || ((sv as any).graphics = {}));
+		this.toggle('Stylised sky & clouds', () => dn() ? dn().sky.stylisedSky : true, (v) => { if (dn()) dn().setStylisedSky(v); gSaved().stylisedSky = v; });
 
+		this.category('audio', 'Audio & mouse');
 		this.section('Audio & controls');
 		this.slider('Master volume', 0, 1, 0.05, () => w.realismVolume, (v) => { w.realismVolume = v; sv.volume = v; }, (v) => Math.round(v * 100) + '%');
 		this.slider('Mouse sensitivity', 0.05, 1, 0.05, () => w.params.Mouse_Sensitivity, (v) =>
@@ -707,6 +848,11 @@ export class RealismUI implements IUpdatable
 			sv.mouseSensitivity = v;
 		});
 		this.toggle('Developer panel (top right)', () => sv.devPanel === true, (v) => { sv.devPanel = v; UIManager.setDevPanelVisible(v); });
+		// [N] Mature content (18+): off by default, asks once for an 18+ confirm, kept in localStorage 'realism.mature.v1'
+		this.category('content', 'Content');
+		this.section('Content');
+		const mature = getMature(w, cfg.mature);
+		this.toggle('Mature content (18+)', () => mature.enabled, (v) => { mature.request(v, () => this.refreshSettings()); });
 		let armed = false;
 		this.button('All settings', 'Reset to defaults', (b) =>
 		{
@@ -714,6 +860,30 @@ export class RealismUI implements IUpdatable
 			clearSaved();
 			try { window.location.reload(); } catch (e) { /* headless */ }
 		});
+		// [AF] touch controls + controller (RealismInput.ts; saved in localStorage 'realism.controls.v1')
+		const inp = (): any => w.realismInput;
+		if (inp())
+		{
+			const ts = (): any => inp().settings, gs = (): any => inp().settings.gamepad;
+			this.category('touchpad', 'Touch & controller');
+			this.section('Touch controls (phones / tablets)');
+			this.select('Show touch controls', [['auto', 'Auto (touch screens)'], ['on', 'Always'], ['off', 'Never']], () => ts().touch, (v) => inp().set('touch', v));
+			this.slider('Button size', 0.7, 1.6, 0.05, () => ts().buttonSize, (v) => inp().set('buttonSize', v), (v) => Math.round(v * 100) + '%');
+			this.slider('Button opacity', 0.15, 1, 0.05, () => ts().opacity, (v) => inp().set('opacity', v), (v) => Math.round(v * 100) + '%');
+			this.slider('Look sensitivity (touch)', 0.2, 3, 0.1, () => ts().lookSensitivity, (v) => inp().set('lookSensitivity', v), (v) => v.toFixed(1) + 'x');
+			this.toggle('Left-handed (swap sides)', () => !!ts().leftHanded, (v) => inp().set('leftHanded', v));
+			this.select('Steering', [['stick', 'Left stick'], ['buttons', 'Left / right buttons']], () => ts().steering, (v) => inp().set('steering', v));
+			this.section('Controller (Xbox / PlayStation)');
+			this.toggle('Use a controller', () => !!gs().enabled, (v) => inp().set('enabled', v, true));
+			this.slider('Look sensitivity (controller)', 0.2, 3, 0.1, () => gs().lookSensitivity, (v) => inp().set('lookSensitivity', v, true), (v) => v.toFixed(1) + 'x');
+			this.toggle('Invert look up / down', () => !!gs().invertY, (v) => inp().set('invertY', v, true));
+			this.slider('Stick dead zone', 0.05, 0.4, 0.01, () => gs().deadZone, (v) => inp().set('deadZone', v, true), (v) => Math.round(v * 100) + '%');
+			this.toggle('Vibration', () => !!gs().vibration, (v) => inp().set('vibration', v, true));
+			this.select('Button prompts', [['auto', 'Auto'], ['xbox', 'Xbox (A B X Y)'], ['playstation', 'PlayStation (\u2715 \u25CB \u25A1 \u25B3)']], () => gs().prompts, (v) => inp().set('prompts', v, true));
+		}
+		// [Z] Controls (rendered when shown: the context list changes with the vehicle)
+		this.controlsBody = this.category('controls', 'Controls');
+		this.settingsBody = null;
 		this.refreshSettings();
 	}
 

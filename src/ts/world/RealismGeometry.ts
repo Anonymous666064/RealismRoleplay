@@ -191,6 +191,13 @@ export function flatQuad(acc: GeoAccum, f: Frame, x0: number, z0: number, x1: nu
 export interface Opening { u0: number; u1: number; v0: number; v1: number; }
 
 /**
+ * [K] Test-only hook: when `sink` is set (headless wall audit), every wall opening the helpers cut is
+ * reported as a world-space quad so the audit can plug real openings and count only cracks.
+ * Null in the game, so it costs one property read per wall.
+ */
+export const GEO_AUDIT: { sink: ((quad: number[][], kind: string) => void) | null; bath?: ((where: string, room: any, fixtures: any[], light: boolean) => void) | null } = { sink: null, bath: null };   // [K] test hooks
+
+/**
  * Splits a rectangle [0,len] x [0,h] around openings into solid pieces (u0,u1,v0,v1).
  * Used for walls with doors (both the visible faces and the physics boxes).
  */
@@ -281,4 +288,51 @@ export function seeded(seed: number): () => number
 		t = (t + ((t ^ (t >>> 7)) * (61 | t))) ^ t;
 		return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
 	};
+}
+
+// ------------------------------------------------------------------------------------------------
+// Wall / floor helpers shared by the hotel-style builders (hotels, clubs).
+
+/**
+ * Faces of a wall plane in frame `fr` at local z, spanning local x [x0,x1] and frame-relative y [y0,y1],
+ * minus openings (given in the same local x / y). `facing` is +1 (towards local +z) or -1.
+ */
+export function wallBand(acc: GeoAccum, fr: Frame, x0: number, x1: number, y0: number, y1: number, ops: Opening[], z: number, facing: number, col: number[]): void
+{
+	const L = x1 - x0, H = y1 - y0;
+	if (L <= 0.01 || H <= 0.01) return;
+	const local: Opening[] = [];
+	for (let i = 0; i < ops.length; i++)
+	{
+		const o = ops[i];
+		if (o.u1 <= x0 || o.u0 >= x1 || o.v1 <= y0 || o.v0 >= y1) continue;
+		local.push({ u0: o.u0 - x0, u1: o.u1 - x0, v0: o.v0 - y0, v1: o.v1 - y0 });
+	}
+	const pieces = local.length ? wallPieces(L, H, local) : [{ u0: 0, u1: L, v0: 0, v1: H }];
+	if (GEO_AUDIT.sink) for (let i = 0; i < local.length; i++) { const o = local[i], xa = x0 + Math.max(0, o.u0), xb = x0 + Math.min(L, o.u1), ya = y0 + Math.max(0, o.v0), yb = y0 + Math.min(H, o.v1); GEO_AUDIT.sink([fr.p(xa, ya, z), fr.p(xb, ya, z), fr.p(xb, yb, z), fr.p(xa, yb, z)], 'band'); }   // [K]
+	const nn = fr.n(0, 0, facing);
+	for (let i = 0; i < pieces.length; i++)
+	{
+		const p = pieces[i];
+		const xa = x0 + p.u0, xb = x0 + p.u1, ya = y0 + p.v0, yb = y0 + p.v1;
+		acc.face([fr.p(xa, ya, z), fr.p(xb, ya, z), fr.p(xb, yb, z), fr.p(xa, yb, z)], nn, ZUV, col);
+	}
+}
+
+/** Reveal faces of an opening through a wall between local z0 and z1. */
+export function wallJambs(acc: GeoAccum, fr: Frame, o: Opening, z0: number, z1: number, col: number[], bottom: boolean): void
+{
+	const xa = o.u0, xb = o.u1, ya = o.v0, yb = o.v1;
+	acc.face([fr.p(xa, ya, z0), fr.p(xa, ya, z1), fr.p(xa, yb, z1), fr.p(xa, yb, z0)], fr.n(1, 0, 0), ZUV, col);
+	acc.face([fr.p(xb, ya, z1), fr.p(xb, ya, z0), fr.p(xb, yb, z0), fr.p(xb, yb, z1)], fr.n(-1, 0, 0), ZUV, col);
+	acc.face([fr.p(xa, yb, z0), fr.p(xb, yb, z0), fr.p(xb, yb, z1), fr.p(xa, yb, z1)], [0, -1, 0], ZUV, col);
+	if (bottom) acc.face([fr.p(xa, ya, z1), fr.p(xb, ya, z1), fr.p(xb, ya, z0), fr.p(xa, ya, z0)], [0, 1, 0], ZUV, col);
+}
+
+/** Horizontal rectangle at frame-relative height y, facing up or down. */
+export function flatRect(acc: GeoAccum, fr: Frame, x0: number, z0: number, x1: number, z1: number, y: number, up: boolean, col: number[], uvScale?: number): void
+{
+	const u = uvScale || 0;
+	const uv = u > 0 ? [[x0 * u, z0 * u], [x1 * u, z0 * u], [x1 * u, z1 * u], [x0 * u, z1 * u]] : ZUV;
+	acc.face([fr.p(x0, y, z0), fr.p(x1, y, z0), fr.p(x1, y, z1), fr.p(x0, y, z1)], [0, up ? 1 : -1, 0], uv, col);
 }

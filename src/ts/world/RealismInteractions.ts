@@ -58,6 +58,15 @@ export const DEFAULT_INTERACTIONS = {
 	},
 	cookGain: { hunger: 50, thirst: -5 },
 	sinkGain: 15,
+	// [M] kitchen / bar extras: counter (snack prep), microwave, coffee machine, bar taps, vending machine
+	prepSeconds: 3, microwaveSeconds: 4, coffeeSeconds: 3, tapSeconds: 2.5,
+	prepGain: { hunger: 14, thirst: -2 },
+	microwaveGain: { hunger: 28, thirst: -3 },
+	coffeeGain: { energy: 15, thirst: 10, bladder: -6 },
+	tapGain: { thirst: 28, bladder: -8 },
+	vendingPrice: 2,
+	vendingGain: { thirst: 25, energy: 4, bladder: -6 },
+	floorTolerance: 0.9,     // [M] prompts only for anchors on the player's floor (feet within this of the anchor floor)
 };
 
 // pose heights (multiplied by the player scale): character origin above the seat / mattress / floor
@@ -80,6 +89,8 @@ export interface Anchor
 	nx: number; nz: number;               // screen normal (towards the user)
 	prio: number;
 	paired?: Anchor;
+	off?: boolean;           // [M] taken (an NPC sits there) or disabled: never offered
+	tag?: string;            // [M] who registered it (club:<i>:f<k>, station, street...) for audits
 }
 
 function A(): Anchor
@@ -100,6 +111,28 @@ const SEATS: { [name: string]: number[] } = {
 	barberChair: [0.575, 0.05, 0],
 };
 const BEDS: { [name: string]: number } = { bed: 0.56, mattress: 0.22, bunkBed: 0.5, hospitalBed: 0.76 };
+// [M] more seat kinds (same layout as SEATS): stool, sofa, bar booth bench, armless club couch...
+SEATS.stool = [0.62, 0, 0];
+SEATS.sofa = SEATS.couch;
+SEATS.loveseat = [0.49, 0.06, -0.35, 0.35];
+SEATS.bed2 = [0.55, 0, 0];
+const MULTI: { [name: string]: boolean } = { couch: true, sofa: true, bench: true, booth: true, seatRow: true, loveseat: true };
+const KITCHEN_TYPE: { [name: string]: string } = { counter: 'counter', microwave: 'microwave', coffeeMachine: 'coffee', barTaps: 'taps', vending: 'vending', cooler: 'vending' };
+
+/** [M] Seat slot x positions: dims.xs if given, else the SEATS list, or (multi-seat furniture with an explicit
+ *  dims.w) one slot per ~0.6 m of usable length, centred. */
+function seatSlots(name: string, sd: number[], W: number, d: any): number[]
+{
+	if (d && d.xs && d.xs.length) return d.xs;
+	const def = sd.slice(2);
+	if (!MULTI[name] || !d || typeof d.w !== 'number') return def;
+	const usable = Math.max(0.5, W - 0.36);
+	const n = Math.max(1, Math.min(6, Math.round(usable / 0.6)));
+	const step = usable / n;
+	const out: number[] = [];
+	for (let i = 0; i < n; i++) out.push((i - (n - 1) / 2) * step);
+	return out;
+}
 
 // ---------------------------------------------------------------------------
 // Anchor store
@@ -156,17 +189,22 @@ export class AnchorStore
 		{
 			const sd = SEATS[name];
 			const top = d.top || sd[0];
-			const n = sd.length - 2;
+			const xs = seatSlots(name, sd, W, d);   // [M] slots follow the real length (dims.w) or dims.xs
+			const n = xs.length;
+			const sz = typeof d.z === 'number' ? d.z : sd[1];
+			const exz = typeof d.exitZ === 'number' ? d.exitZ : D / 2 + 0.45;
 			for (let i = 0; i < n; i++)
 			{
 				const a = base('seat', 'sit');
-				AnchorStore.wp(p, sd[2 + i], sd[1], t);
+				AnchorStore.wp(p, xs[i], sz, t);
 				a.x = t[0]; a.z = t[1];
-				a.hw = n > 1 ? Math.min(0.32, W / n / 2) : W / 2;
+				a.hw = n > 1 ? Math.min(0.32, W / n / 2) : Math.min(W / 2, 0.45);
+				a.hd = Math.min(D / 2, 0.45);
 				a.px = t[0]; a.pz = t[1]; a.top = p.y + top; a.yaw = p.ry;
-				AnchorStore.wp(p, sd[2 + i], D / 2 + 0.45, t);
+				AnchorStore.wp(p, xs[i], exz, t);
 				a.ex = t[0]; a.ez = t[1];
 				a.prio = 1;
+				if (p.tag) a.tag = p.tag;
 				this.add(a);
 			}
 			return;
@@ -174,6 +212,7 @@ export class AnchorStore
 		if (BEDS[name] !== undefined)
 		{
 			const a = base('bed', 'lie');
+			if (p.tag) a.tag = p.tag;
 			const top = d.top || BEDS[name];
 			AnchorStore.wp(p, 0, -0.1, t);
 			a.px = t[0]; a.pz = t[1]; a.top = p.y + top; a.yaw = p.ry;
@@ -196,6 +235,24 @@ export class AnchorStore
 				this.add(a);
 				return;
 			}
+			case 'counter':          // [M] kitchen counter / bar extras
+			case 'microwave':
+			case 'coffeeMachine':
+			case 'barTaps':
+			case 'vending':
+			case 'cooler':           // [M] store drinks cooler: buy a drink like a vending machine
+			{
+				const type = KITCHEN_TYPE[name];
+				const a = base(type, 'stand');
+				if (dims === undefined || d.w === undefined) { a.hw = Math.max(0.25, W / 2); a.hd = Math.max(0.25, D / 2); }
+				AnchorStore.wp(p, 0, D / 2 + 0.42, t);
+				a.px = t[0]; a.pz = t[1]; a.top = p.y; a.yaw = p.ry + Math.PI;
+				a.ex = t[0]; a.ez = t[1];
+				a.prio = name === 'counter' ? 0.7 : 1.15;
+				if (p.tag) a.tag = p.tag;
+				this.add(a);
+				return;
+			}
 			case 'bathSink':
 			case 'sink':
 			case 'fridge':
@@ -208,6 +265,16 @@ export class AnchorStore
 				a.px = t[0]; a.pz = t[1]; a.top = p.y; a.yaw = p.ry + Math.PI;
 				a.ex = t[0]; a.ez = t[1];
 				a.prio = 1.1;
+				this.add(a);
+				return;
+			}
+			case 'showerStall':   // [K] corner shower in small bathrooms (RealismInteriors)
+			{
+				const a = base('shower', 'stand');
+				a.px = p.x; a.pz = p.z; a.top = p.y + 0.085; a.yaw = p.ry + Math.PI;
+				AnchorStore.wp(p, 0, D / 2 + 0.45, t); a.ex = t[0]; a.ez = t[1];
+				AnchorStore.wp(p, 0, -D / 2 + 0.3, t); a.sx = t[0]; a.sy = p.y + 1.82; a.sz = t[1];
+				a.prio = 1;
 				this.add(a);
 				return;
 			}
@@ -316,6 +383,26 @@ export class AnchorStore
 		}
 	}
 
+	/** [M] Anchors within r (metres, horizontal) of (x, z) whose floor is within 1.2 m of y. */
+	public near(x: number, y: number, z: number, r: number, out?: Anchor[]): Anchor[]
+	{
+		const res = out || [];
+		const ix0 = Math.floor((x - r) / CELL), ix1 = Math.floor((x + r) / CELL), iz0 = Math.floor((z - r) / CELL), iz1 = Math.floor((z + r) / CELL);
+		for (let ix = ix0; ix <= ix1; ix++)
+			for (let iz = iz0; iz <= iz1; iz++)
+			{
+				const c = this.cell(ix, iz);
+				if (!c) continue;
+				for (let k = 0; k < c.length; k++)
+				{
+					const a = c[k];
+					const dx = a.px - x, dz = a.pz - z;
+					if (dx * dx + dz * dz <= r * r && Math.abs(a.y - y) < 1.2) res.push(a);
+				}
+			}
+		return res;
+	}
+
 	public counts(): { [type: string]: number }
 	{
 		const out: { [type: string]: number } = {};
@@ -364,9 +451,12 @@ function items(key: string, label: string, key2?: string, label2?: string): any[
 	return v;
 }
 
+const KITCHEN_DONE: { [type: string]: string } = { counter: 'You made a snack.', microwave: 'You heated up a meal.', coffee: 'Fresh coffee.', taps: 'Cheers.' };   // [M]
+
 const LABEL: { [type: string]: string } = {
 	bed: 'Sleep', seat: 'Sit', toilet: 'Use toilet', shower: 'Take a shower', sink: 'Wash hands', fridge: 'Open fridge',
 	stove: 'Cook a meal', laptop: 'Use laptop', computer: 'Use computer', desk: 'Sit at desk',
+	counter: 'Make a snack', microwave: 'Heat up food', coffee: 'Make coffee', taps: 'Pour a drink', vending: 'Buy a soda',   // [M]
 };
 
 export class InteractionSystem implements IUpdatable
@@ -602,6 +692,7 @@ export class InteractionSystem implements IUpdatable
 		const sc = this.scale(ch);
 		const px = ch.position.x, pz = ch.position.z, feet = ch.position.y - STAND_K * sc;
 		const reach = Number(this.settings.reach) || 1.5;
+		const ftol = Number(this.settings.floorTolerance) || 0.9;
 		const ox = ch.orientation ? ch.orientation.x : 0, oz = ch.orientation ? ch.orientation.z : 1;
 		const ix = Math.floor(px / CELL), iz = Math.floor(pz / CELL);
 		let best: Anchor = null, bs = 1e9;
@@ -613,7 +704,7 @@ export class InteractionSystem implements IUpdatable
 				for (let k = 0; k < c.length; k++)
 				{
 					const a = c[k];
-					if (Math.abs(feet - a.y) > 1.0) continue;
+					if (a.off === true || Math.abs(feet - a.y) > ftol) continue;   // [M] own floor only, taken seats skipped
 					// distance to the footprint rectangle
 					const cs = Math.cos(a.ry), sn = Math.sin(a.ry);
 					const rx = px - a.x, rz = pz - a.z;
@@ -654,6 +745,7 @@ export class InteractionSystem implements IUpdatable
 			return true;
 		}
 		if (a.type === 'fridge') { this.openFridge(); return true; }
+		if (a.type === 'vending') { this.buyVending(); return true; }   // [M]
 		const s: Session = { a: a, kind: a.type, phase: 'pose', t: 0, dur: 0, state: null, gained: 0, prevWeapon: -1 };
 		this.active = s;
 		this.putAwayWeapon(s);
@@ -666,6 +758,10 @@ export class InteractionSystem implements IUpdatable
 			case 'shower': this.startTimed(s, Number(S.showerSeconds) || 6, 'Showering'); this.sfx.loop('shower', true); break;
 			case 'sink': this.startTimed(s, Number(S.washSeconds) || 2.5, 'Washing hands'); break;
 			case 'stove': this.startTimed(s, Number(S.cookSeconds) || 5, 'Cooking'); this.sfx.loop('sizzle', true); break;
+			case 'counter': this.startTimed(s, Number(S.prepSeconds) || 3, 'Making a snack'); break;   // [M]
+			case 'microwave': this.startTimed(s, Number(S.microwaveSeconds) || 4, 'Heating food'); break;
+			case 'coffee': this.startTimed(s, Number(S.coffeeSeconds) || 3, 'Making coffee'); break;
+			case 'taps': this.startTimed(s, Number(S.tapSeconds) || 2.5, 'Pouring a drink'); break;
 			case 'laptop':
 			case 'computer': s.phase = 'idle'; this.startZoom(); break;
 			default: s.phase = 'idle'; this.seatedPrompt(s); break;
@@ -829,7 +925,7 @@ export class InteractionSystem implements IUpdatable
 				const k = Math.min(1, s.t / s.dur);
 				this.progress(k);
 				this.applyGain(s, k);
-				if (s.kind === 'sink' || s.kind === 'stove') this.armsForward(ch, s.kind === 'stove' ? 0.9 : 1.15, s.t);
+				if (s.kind === 'sink' || s.kind === 'stove' || s.kind === 'counter' || s.kind === 'microwave' || s.kind === 'coffee' || s.kind === 'taps') this.armsForward(ch, s.kind === 'stove' ? 0.9 : 1.15, s.t);
 				if (s.kind === 'shower') this.showerDrops(s.a);
 				if (k >= 1) this.finishTimed(false);
 				break;
@@ -871,6 +967,32 @@ export class InteractionSystem implements IUpdatable
 		else if (s.kind === 'sink') n.add('hygiene', (Number(S.sinkGain) || 15) * step);
 		else if (s.kind === 'toilet') n.add('bladder', 100 * step);
 		else if (s.kind === 'stove') { const g = S.cookGain || {}; for (const key in g) if (g.hasOwnProperty(key)) n.add(key, Number(g[key]) * step); }
+		else
+		{
+			const g = s.kind === 'counter' ? S.prepGain : s.kind === 'microwave' ? S.microwaveGain : s.kind === 'coffee' ? S.coffeeGain : s.kind === 'taps' ? S.tapGain : null;   // [M]
+			if (g) for (const key in g) if (g.hasOwnProperty(key)) n.add(key, Number(g[key]) * step);
+		}
+	}
+
+	/** [M] Vending machine: a soda for economy money (free without an economy). */
+	private buyVending(): void
+	{
+		const S = this.settings, w = this.world;
+		const price = Math.max(0, Number(S.vendingPrice) || 0);
+		const eco = w.realismEconomy;
+		if (price > 0 && eco && typeof eco.spend === 'function')
+		{
+			let ok = false;
+			try { ok = eco.spend(price, 'Vending machine soda', 'Vending machine') !== false; } catch (e) { ok = false; }
+			if (!ok) { realismToast('Not enough money.'); return; }
+		}
+		const n = w.realismNeeds, g = S.vendingGain || {};
+		if (n) for (const key in g) if (g.hasOwnProperty(key)) n.add(key, Number(g[key]));
+		this.stats.uses++;
+		this.sfx.click();
+		realismToast('You bought a soda.');
+		this.lastItems = null;
+		this.acc = 1;
 	}
 
 	private finishTimed(early: boolean): void
@@ -889,6 +1011,7 @@ export class InteractionSystem implements IUpdatable
 			return;
 		}
 		if (s.kind === 'stove' && !early) realismToast('You cooked and ate a meal.');
+		if (!early && KITCHEN_DONE[s.kind]) realismToast(KITCHEN_DONE[s.kind]);   // [M]
 		if (s.kind === 'shower' && !early) realismToast('Clean and fresh.');
 		this.leave();
 	}

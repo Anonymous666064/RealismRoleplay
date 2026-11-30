@@ -47,7 +47,7 @@ export function buildIllegal(ctx: RealismCtx): any
 		jobs: jobs ? jobs.api : null,
 		weed: weed ? weed.api : null,
 		clubs: clubs ? clubs.api : null,
-		get heat(): number { return core.heat; },
+		get heat(): number { return 0; },   // [A] heat system removed (stub)
 		stats: () => core.stats,
 		revealAll: () => core.revealAll(),
 	};
@@ -64,7 +64,7 @@ export function buildIllegal(ctx: RealismCtx): any
 
 function wp(x: number, z: number, label: string): any { return { x: Math.round(x * 10) / 10, z: Math.round(z * 10) / 10, label: label }; }
 
-/** Guides only explain game mechanics: where to go, prices, heat, timers, keys. */
+/** Guides only explain game mechanics: where to go, prices, timers, keys. */
 function addGuides(core: IllegalCore, chop: ChopShop, hideouts: Hideouts, jobs: IllegalJobs, weed: WeedGrow, clubs: Clubs): void
 {
 	const C = core.cfg, P = C.prices;
@@ -82,7 +82,7 @@ function addGuides(core: IllegalCore, chop: ChopShop, hideouts: Hideouts, jobs: 
 			summary: 'Hotwire a car, respray it, scratch the VIN and sell it to the fence at the port.',
 			steps: [
 				'Get into a parked or traffic car you do not own. A hotwire minigame starts: press SPACE or E (or click) while the needle is in the green zone, 3 stages. Nicer cars have smaller zones. Two misses set off the alarm.',
-				'A stolen car is "hot" (+' + C.heat.theft + ' heat). Drive into the Back Alley Spray bay, stop, press E, pick a colour: ' + money(C.respray.price) + ' cash. The car is no longer hot.',
+				'A stolen car is "hot" until it is resprayed. Drive into the Back Alley Spray bay, stop, press E, pick a colour: ' + money(C.respray.price) + ' cash. The car is no longer hot.',
 				'Drive into the VIN bay next to it and hold E for ' + C.vin.holdSeconds + ' s to scratch the VIN.',
 				'Drive into the fence\'s marker at the port and press E. He pays a share of the car\'s value: more when the VIN is scratched, very little for a hot car. Police cars are refused.',
 			],
@@ -105,8 +105,8 @@ function addGuides(core: IllegalCore, chop: ChopShop, hideouts: Hideouts, jobs: 
 			steps: [
 				'Buy Supplies from Sal in Harbor Row (' + money(P.supplies) + ' each, cash).',
 				'At a hideout KITCHEN press E: a batch uses ' + C.lean.suppliesPerBatch + ' Supplies. Hit SPACE or E in the green zone for 3 stages (about ' + C.lean.seconds + ' s). Every hit adds a cup; 3 misses ruin the batch.',
-				'Sell cups to Dre in Hillcrest Projects (' + money(P.dealer.lean_cup) + ' each, up to ' + C.dealerMaxPerHour + ' units per game hour). He will not deal while your heat is 80 or more.',
-				'Every sale has a chance of being seen (heat). Heat cools down over time.',
+				'Sell cups to Dre in Hillcrest Projects (' + money(P.dealer.lean_cup) + ' each, up to ' + C.dealerMaxPerHour + ' units per game hour).',
+				'Every sale has a chance of being seen.',
 			],
 			waypoints: pts,
 			reveals: ['ill_supplier', 'ill_dealer', 'ill_hideout_basement', 'ill_hideout_backroom'],
@@ -169,7 +169,7 @@ function addGuides(core: IllegalCore, chop: ChopShop, hideouts: Hideouts, jobs: 
 		const cf = clubs.cfg;
 		core.addGuide({
 			id: 'clubs', title: 'Nightclubs', icon: 'club', category: 'nightlife',
-			summary: clubs.list.map((c) => c.name).join(' and ') + ' downtown, open ' + cf.openHours[0] + ':00 to ' + cf.openHours[1] + ':00.',
+			summary: clubs.list.map((c: any) => c.name + (c.buildingObj && c.buildingObj.club && c.buildingObj.club.area ? ' (' + c.buildingObj.club.area + ')' : '')).join(', ') + '. Open ' + cf.openHours[0] + ':00 to ' + cf.openHours[1] + ':00.',   // [A] one per neighbourhood + the beach
 			steps: [
 				'Entry ' + money(cf.entryFee) + ' (once per night). Press E at the door.',
 				'Bar (E): drinks restore thirst.',

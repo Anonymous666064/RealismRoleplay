@@ -146,7 +146,7 @@ export class GuideRegistry
 
 /**
  * Built-in guides. CONTENT RULE: these only explain GAME mechanics (keys, places on the map,
- * prices, heat, timers). No real-world methods, ingredients, quantities or equipment.
+ * prices, timers). No real-world methods, ingredients, quantities or equipment.
  * Other systems (A17) register their own with realismGuides.add(), same id = replace.
  */
 export function defaultGuides(data: any): Guide[]
@@ -166,13 +166,11 @@ export function defaultGuides(data: any): Guide[]
 		{ id: 'veh-fence', category: 'Vehicles', title: 'Selling to the fence', author: 'quiet_money',
 			body: 'The fence buys stolen cars for cash. Drive the car to the fence\'s spot (blip on your map). The price depends on the car and whether it is still hot or the VIN is scratched. Cash goes in your pocket, not the bank: deposit it at an ATM if you want it safe.' },
 		{ id: 'product-lean', category: 'Product', title: 'Lean (cup): how the job works in-game', author: 'purple_rain',
-			body: 'Game mechanics only:\n- Buy supplies from the supplier (blip on your map).\n- Use your station: a timer runs, then you collect "Lean (cup)" items in your inventory.\n- Sell to buyers. Buyers pay more at night and less when your heat is high.\nIt\'s a simple timer + sell loop. No skills needed.' },
+			body: 'Game mechanics only:\n- Buy supplies from the supplier (blip on your map).\n- Use your station: a timer runs, then you collect "Lean (cup)" items in your inventory.\n- Sell to buyers. Buyers pay more at night.\nIt\'s a simple timer + sell loop. No skills needed.' },
 		{ id: 'product-weed', category: 'Product', title: 'Weed (bag): running a grow in a warehouse', author: 'greenthumb_sv',
 			body: 'Game mechanics only:\n- Buy a warehouse on svrealty.sv (filter: Warehouses). Port and Eastside units are the cheapest.\n- Set up grow stations inside, water them on the timer, and harvest "Weed (bag)" items.\n- Sell to buyers or the dealer. Bigger warehouses = more stations.' },
 		{ id: 'product-coke', category: 'Product', title: 'Coke (brick): high risk, high pay', author: 'quiet_money',
-			body: 'Game mechanics only:\n- Bricks come from a supplier run. You pick them up, then deliver them across the county while the timer runs.\n- Pay is the highest of any job, but heat builds fast and the police will search hot players.\n- Use a clean (not stolen) car for deliveries.' },
-		{ id: 'heat', category: 'Heat', title: 'Heat: how the police notice you', author: 'svpd_scanner',
-			body: 'Crimes raise your heat: stealing cars, shooting, selling product near people. Police get more interested the higher it is. Heat cools off over time if you lie low (sleep at home, stay indoors). Stolen cars that are still HOT add heat while you drive them.' },
+			body: 'Game mechanics only:\n- Bricks come from a supplier run. You pick them up, then deliver them across the county while the timer runs.\n- Pay is the highest of any job, and every trip is a risk.\n- Use a clean (not stolen) car for deliveries.' },
 		{ id: 'spots-hideouts', category: 'Spots', title: 'Clubs and hideouts', author: 'nightowl',
 			body: 'Hoods like ' + (hood ? hood.label : 'The Flats') + ' and ' + (harbor ? harbor.label : 'Harbor Row') + ' are where street buyers hang out at night. Buy a cheap house there on svrealty.sv and you have a hideout with a lockable door (L). Shops, motels and hotels you own pay you every in-game day, so a front business keeps the money coming.', waypoint: hood },
 		{ id: 'spots-buyers', category: 'Spots', title: 'Where buyers are', author: 'purple_rain',
@@ -443,10 +441,13 @@ export function buildSites(): Site[]
 				return head + noticeHtml(L) + '<div class="rr-re-page"><div class="rr-re-pics"><canvas class="rr-re-facade" width="320" height="220" data-draw="facade:' + r.id + '"></canvas>' +
 					'<canvas class="rr-re-map" width="320" height="220" data-draw="map:' + r.id + '"></canvas></div><div class="rr-re-info"><div class="rr-re-kind">' + esc(KIND_LABEL[r.kind] || r.kind) + (r.closed ? ' &middot; fixer-upper' : '') + (r.npcHome ? ' &middot; currently occupied, tenants move out on sale' : '') + '</div>' +
 					'<h2>' + esc(r.name) + '</h2><div class="rr-re-price">' + money(r.price) + '</div>' +
-					'<table class="rr-spec">' + row('District', esc(r.district)) + row('Floor area', r.area.toLocaleString() + ' m&sup2;') + row('Floors', String(r.floors)) +
+					(r.description ? '<p class="rr-re-desc">' + esc(r.description) + '</p>' : '') +
+					'<table class="rr-spec">' + row('Address', esc(r.name)) + row('District', esc(r.district)) + (r.beds ? row('Bedrooms', String(r.beds)) + row('Bathrooms', String(r.baths)) : '') +
+					row('Floor area', r.area.toLocaleString() + ' m&sup2;' + (r.sqft ? ' (' + r.sqft.toLocaleString('en-US') + ' sq ft)' : '')) + row('Floors', String(r.floors)) +
+					(r.realtor ? row('Realtor', esc(r.realtor.name) + ', ' + esc(r.realtor.agency) + ' &middot; <b>' + esc(r.realtor.phone) + '</b> (call from the phone)') : '') +
 					row('Income', r.income > 0 ? money(r.income) + ' per in-game day' : (r.kind === 'warehouse' ? 'Storage / production space' : 'Home, no income')) +
 					(P.settings.taxRate > 0 ? row('Property tax', money(Math.round(r.price * P.settings.taxRate)) + ' per day') : '') + '</table>' +
-					'<div class="rr-pad">' + actions + '</div><div class="rr-row">' + btn('prop-waypoint', r.id, 'Set waypoint') + link('svrealty.sv', 'Back to listings') + '</div></div></div>';
+					'<div class="rr-pad">' + actions + '</div><div class="rr-row">' + btn('prop-map', r.id, 'Show on map') + btn('prop-waypoint', r.id, 'Set waypoint') + link('svrealty.sv', 'Back to listings') + '</div></div></div>';
 			}
 			if (path.indexOf('/mine') === 0)
 			{
@@ -461,20 +462,21 @@ export function buildSites(): Site[]
 			const kind = q.kind || 'all';
 			const sort = q.sort || (kind === 'all' ? 'feat' : 'price');
 			const page = Math.max(0, parseInt(q.page || '0', 10) || 0);
-			let list: PropertyRecord[] = P.all().filter((r: PropertyRecord) => kind === 'all' || r.kind === kind);
+			let list: PropertyRecord[] = P.all().filter((r: PropertyRecord) => kind === 'all' || r.kind === kind || (kind === 'mountain' && !!r.mountain));
 			if (q.district) list = list.filter((r) => r.district === q.district);
 			if (q.own === '1') list = list.filter((r) => r.owned);
 			if (sort === 'price') list = list.slice(0).sort((a, b) => a.price - b.price);
 			else if (sort === 'pricedesc') list = list.slice(0).sort((a, b) => b.price - a.price);
 			else if (sort === 'income') list = list.slice(0).sort((a, b) => b.income - a.income);
 			else list = list.slice(0).sort((a, b) => featured(b) - featured(a));
-			const K = ['all', 'house', 'apartment', 'motel', 'hotel', 'bank', 'shop', 'office', 'warehouse'];
+			kinds.mountain = P.all().filter((r: PropertyRecord) => !!r.mountain).length;
+			const K = ['all', 'mountain', 'house', 'apartment', 'motel', 'hotel', 'bank', 'shop', 'office', 'warehouse'];
 			let tabs = '';
 			for (const k of K)
 			{
 				const n = k === 'all' ? P.all().length : (kinds[k] || 0);
 				if (k !== 'all' && !n) continue;
-				tabs += '<a class="rr-re-tab' + (k === kind ? ' rr-sel' : '') + '" data-go="svrealty.sv/?kind=' + k + '">' + (k === 'all' ? 'All' : esc(KIND_LABEL[k])) + ' <span>' + n + '</span></a>';
+				tabs += '<a class="rr-re-tab' + (k === kind ? ' rr-sel' : '') + '" data-go="svrealty.sv/?kind=' + k + '">' + (k === 'all' ? 'All' : (k === 'mountain' ? 'Verano Peak homes' : esc(KIND_LABEL[k]))) + ' <span>' + n + '</span></a>';
 			}
 			const base = 'svrealty.sv/?kind=' + kind + (q.district ? '&district=' + encodeURIComponent(q.district) : '');
 			const sorts = [['feat', 'Featured'], ['price', 'Price: low'], ['pricedesc', 'Price: high'], ['income', 'Income']].map((s) => link(base + '&sort=' + s[0], s[1], 'rr-ln' + (s[0] === sort ? ' rr-b' : ''))).join(' &middot; ');
@@ -485,7 +487,7 @@ export function buildSites(): Site[]
 			{
 				const r = list[i];
 				cards += '<a class="rr-re-card" data-go="svrealty.sv/p/' + r.id + '"><canvas width="200" height="138" data-draw="facade:' + r.id + '"></canvas><div class="rr-re-price">' + money(r.price) + (r.owned ? ' <span class="rr-badge">OWNED</span>' : '') + '</div>' +
-					'<b>' + esc(r.name) + '</b><span class="rr-dim">' + esc(KIND_LABEL[r.kind]) + ' &middot; ' + esc(r.district) + (r.income ? ' &middot; ' + money(r.income) + '/day' : '') + '</span></a>';
+					'<b>' + esc(r.name) + '</b><span class="rr-dim">' + esc(r.mountain === 'mansion' ? 'Mansion' : (r.mountain ? 'Mountain home' : KIND_LABEL[r.kind])) + ' &middot; ' + esc(r.district) + (r.beds ? ' &middot; ' + r.beds + ' bd / ' + r.baths + ' ba' : '') + (r.income ? ' &middot; ' + money(r.income) + '/day' : '') + '</span></a>';
 			}
 			let pager = '';
 			if (pages > 1) pager = '<div class="rr-pager">' + (page > 0 ? link(base + '&sort=' + sort + '&page=' + (page - 1), '&lsaquo; Prev') : '') + ' Page ' + (page + 1) + ' of ' + pages + ' ' + (page < pages - 1 ? link(base + '&sort=' + sort + '&page=' + (page + 1), 'Next &rsaquo;') : '') + '</div>';
@@ -501,6 +503,20 @@ export function buildSites(): Site[]
 			if (a === 'prop-cancel') { st.confirm = null; return true; }
 			if (a === 'prop-buy-yes') { st.confirm = null; if (P.buy(arg)) L.notice('Congratulations! ' + P.get(arg).name + ' is yours. Its doors are now yours to lock (L).'); else L.notice('Purchase failed: ' + P.lastError + '.', true); return true; }
 			if (a === 'prop-sell-yes') { st.confirm = null; const v = P.sellPrice(arg); if (P.sell(arg)) L.notice('Sold for ' + money(v) + '.'); else L.notice('Sale failed: ' + P.lastError + '.', true); return true; }
+			if (a === 'prop-map')
+			{
+				// [G] waypoint + the full-screen map (closes the laptop so the map is visible)
+				const ok = P.setWaypoint(arg);
+				const mm: any = L.world.realismMinimap;
+				if (ok && mm && typeof mm.openBigMap === 'function')
+				{
+					const lap: any = L.world.realismLaptop;
+					setTimeout(() => { try { if (lap && lap.isOpen && typeof lap.close === 'function') lap.close(); mm.openBigMap(false); } catch (e) { /* ignore */ } }, 0);
+					return true;
+				}
+				L.notice(ok ? 'Waypoint set: ' + P.get(arg).name + '. Press M for the map.' : 'GPS unavailable right now.', !ok);
+				return true;
+			}
 			if (a === 'prop-waypoint') { L.notice(P.setWaypoint(arg) ? 'Waypoint set: ' + P.get(arg).name + '.' : 'GPS unavailable right now.', !L.world.realismGPS); return true; }
 			return false;
 		},
@@ -572,7 +588,7 @@ export function buildSites(): Site[]
 
 	// ------------------------------------------------------------------ Underground forum
 	sites.push({
-		domain: 'underground.onion', name: 'Underground', icon: '&#9763;', color: '#1b5e20', desc: 'Forum: tips for the other kind of work', keywords: 'guides tips illegal steal car fence lean weed coke heat hideout club underground', theme: 'rr-th-ug',
+		domain: 'underground.onion', name: 'Underground', icon: '&#9763;', color: '#1b5e20', desc: 'Forum: tips for the other kind of work', keywords: 'guides tips illegal steal car fence lean weed coke hideout club underground', theme: 'rr-th-ug',
 		render(path, q, L)
 		{
 			const G = L.guides;
@@ -618,6 +634,7 @@ let sitesRef: Site[] = [];
 function featured(r: PropertyRecord): number
 {
 	const k: { [k: string]: number } = { hotel: 6, bank: 5, motel: 4, apartment: 3, office: 2, shop: 2, warehouse: 1.5, house: 1 };
+	if (r.mountain) return (r.mountain === 'mansion' ? 80 : 70) + (r.buildingIndex % 7) * 0.01;   // [G] Verano Peak homes first
 	return (k[r.kind] || 1) * 10 + (r.income ? 1 : 0) - (r.closed ? 2 : 0) + (r.buildingIndex % 7) * 0.01;
 }
 

@@ -555,6 +555,8 @@ export class PoliceSystem
 	/** Station parking spots of a department: the scenario's car spawns. */
 	public stationSpots(dept: string): { x: number; y: number; z: number; rot: number }[]
 	{
+		const rs: any = (this.ctx.world as any).realismPoliceStations;   // [D] garage / lot stalls of the renovated station
+		if (rs && rs.garageSpawns && typeof rs.parkingSpots === 'function') { const g = rs.parkingSpots(dept); if (g && g.length) return g; }   // [D]
 		const data: any = this.ctx.data;
 		const out: { x: number; y: number; z: number; rot: number }[] = [];
 		const scs: any[] = data.scenarios || [];

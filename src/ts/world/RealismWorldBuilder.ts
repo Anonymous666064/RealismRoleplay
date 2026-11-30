@@ -17,12 +17,15 @@ import * as CANNON from 'cannon';
 import { World } from './World';
 import { LoadingManager } from '../core/LoadingManager';
 import { Ocean } from './Ocean';
+import { buildNewWater, waterSettings } from './RealismWater';   // [AE] new water + swimming / sinking cars
+import { installVehicleFire } from './RealismVehicleFire';      // [AE] vehicle health, fire, explosions
 import { IUpdatable } from '../interfaces/IUpdatable';
 import { generateRealismMap, MapData, Road, HALF, GRID_RES, CELL, VERTS } from './RealismMapData';
 import { loadRealismSettings, resolvePreset, AssetOverride } from './RealismConfig';
 import { RealismCtx, RENDER_CHUNK, chunkKey, PhysicsChunks, CullRegistry, addMesh, instMat } from './RealismContext';
 import { GeoAccum, AccumSet } from './RealismGeometry';
-import { createMaterials } from './RealismMaterials';
+import { createMaterials, phong } from './RealismMaterials';
+import { ProceduralTrees, treeSettings } from './RealismTrees';   // [AB] ez-tree procedural trees
 import { BuildingBuilder, ensureGlassMaterial } from './RealismBuildings';
 import { AssetInstancer, placeExtraModels, loadGLB, bakeParts, overrideMatrix } from './RealismAssets';
 import { defineStreetAssets, buildStreet } from './RealismStreet';
@@ -33,18 +36,27 @@ import { RealismSwim } from './RealismSwim';
 import { LandmarkBuilder } from './RealismLandmarks';
 import { RealismPerformance, WaterSet } from './RealismPerformance';
 import { assignHotels, HotelBuilder } from './RealismHotels';
+import { buildClubShells } from './RealismClubBuilding';
 import { assignClubs } from './RealismClubs';
 import { buildVegetation } from './RealismVegetation';
 import { TreeLOD } from './RealismTreeLOD';
 import { VegModelSet, VegEntry, PreparedModel, ChunkInstances, VARIANT_STRIDE, hash01, lateColliders, vegSettings, vegModelStats } from './RealismVegetationModels';
 import { buildHoodDetails } from './RealismHoodDetails';
 import { DoorSystem } from './RealismDoors';
+import { installCustomVehicles } from './RealismVehicles';
 import { buildNPCs, loadSharedModel } from './RealismNPCs';
 import { SkeletonUtils } from 'three/examples/jsm/utils/SkeletonUtils';
 import { attachRealismUI } from './RealismUI';
 import { buildCarLights } from './RealismCarLights';
 import { buildTraffic } from './RealismTraffic';
+import { buildRoadDeck } from './RealismRoadBuild';   // [I]
+import { installGrade, gradeSettings } from './RealismColorGrade';   // [AC]
 import { WeaponSystem } from './RealismWeapons';
+import { RealismStatusSystem } from './RealismRagdoll';   // [B]
+import { CharacterAnimSystem } from './RealismCharAnim';   // [B]
+import { buildJiggle } from './RealismJiggle';   // [J] soft tissue secondary motion
+import { buildIdleAnim } from './RealismIdleAnim';   // [L] procedural idle + fidgets
+import { TaserCuffsSystem } from './RealismTaserCuffs';   // [B]
 
 import { buildEconomy } from './RealismEconomy';
 import { VehicleTuning } from './RealismVehicleTuning';
@@ -56,10 +68,18 @@ import { ensureEvents } from './RealismEvents';
 import { ensurePrompts } from './RealismPrompts';
 import { hudSettings } from './RealismGPS';
 import { buildHud } from './RealismMinimap';
+import { installMapMarkers } from './RealismMapMarkers';   // [A]
 import { buildInternet } from './RealismLaptop';
 import { buildLegalJobs } from './RealismJobsLegal';
 import { buildIllegal } from './RealismIllegal';
 import { RealismLawEnforcement } from './RealismLawEnforcement';
+import { installCivilSink, buildCivil } from './RealismCivil';   // [C] shops, clothing, friends, rides, gigs
+import { preparePoliceStations, policeTerrainPit, buildPoliceStations } from './RealismPoliceStation';   // [D]
+import { RealismPatrol } from './RealismPatrol';   // [D]
+import { prepareMountainHomes, buildMountainHomes } from './RealismMountainHomes';   // [G] mountainside homes
+import { buildForSale } from './RealismForSale';   // [G] listings, For Sale signs, realtor calls, dialer
+import { installCameraSystems } from './RealismCameraSystems';   // [H] Shift+C free camera, third person camera collision
+import { installStoryMode } from '../story/StoryMode';   // [H] Story Mode start-menu entry + mission runtime
 const PHYS_CHUNK = 128;     // metres, compound static colliders (terrain props, trees, lamps)
 const BPHYS_CHUNK = 64;     // metres, building shells (many small boxes)
 
@@ -79,12 +99,15 @@ export function buildRealismWorld(world: World, seed?: number): void
 		assignHotels(data);   // hotels: pick sites, mark custom = 'hotel'
 		for (const hb of data.buildings) if (hb.custom === 'hotel') hb.closed = false;
 		assignClubs(data);
+		try { preparePoliceStations(data); } catch (e) { console.warn('[Realism] station prep failed', e); }   // [D] marks stations, plans the garage pit
+		try { prepareMountainHomes(data); } catch (e) { console.warn('[Realism] mountain home prep failed', e); }   // [G] lots, benched terrain, house records
 		console.log('[Realism] San Verano County generated (seed ' + cfg.seed + ', preset ' + preset.name + ')', data.stats);
 
 		const w: any = world;
 		w.worldBounds = { half: HALF - 4, minY: -40 };
 		w.respawnPosition = new CANNON.Vec3(data.respawn.x, data.respawn.y, data.respawn.z);
 		w.realismMap = data;
+		installMapMarkers(w, data);   // [A] realismMap.addMarker / removeMarker (RealismMapMarkers.ts)
 		w.realismSettings = cfg;
 		w.realismVehicleTypes = cfg.vehicles.types;
 		w.realismLoadPlayerModel = (gender: string, done: (model: any) => void, failed?: () => void): void =>
@@ -134,7 +157,10 @@ export function buildRealismWorld(world: World, seed?: number): void
 			}, failed);
 		};
 
+		installCustomVehicles(world, cfg, preset.name);   // [V] realism-vehicles.js: custom GLB bodies on the box car (world.realismVehicles)
+
 		world.graphicsWorld.fog = new THREE.Fog(0xbccfe0, 380, 1000);
+		try { installGrade(gradeSettings(cfg)); } catch (e) { console.warn('[Realism] colour grade failed', e); }   // [AC] before any material compiles
 
 		const ctx: RealismCtx = {
 			world: world, data: data, cfg: cfg, preset: preset.p, presetName: preset.name,
@@ -147,16 +173,21 @@ export function buildRealismWorld(world: World, seed?: number): void
 		};
 		ensureGlassMaterial(ctx);
 		ctx.doors = new DoorSystem(ctx);
+		installCameraSystems(ctx);   // [H] free camera + camera collision (early: its key listener must see Shift+C first)
+		installStoryMode(ctx);       // [H] Story Mode (start menu button, missions/, save 'realism.story.v1')
 		ensureEvents(world);                               // w.realismEvents (C14)
 		ensurePrompts(world, hudSettings(ctx).prompts);    // w.realismPrompt (C7), before anyone offers an interaction
 		const interactionStore = installInteractionSink(ctx);   // furniture anchors are collected while interiors / hotels build
+		installCivilSink(ctx);   // [C] counters / racks / wardrobes seen while interiors, hotels and clubs build
 
 		const baker = ctx.preset.bakedShadows ? new SunBaker(ctx) : null;
+		policeTerrainPit(data, true);   // [D] garage pit in the terrain mesh
 		buildTerrain(ctx, baker);
+		policeTerrainPit(data, false);   // [D]
 		const water = buildWater(ctx);
 		const roadPhys = new PhysicsChunks(world, 64);
-		buildRoads(ctx, roadPhys, baker);
-		buildJunctions(ctx, baker);
+		(ctx as any).roadPhys = roadPhys;   // [E] road colliders: the optimizer adds / removes far chunks (RealismOptimizer.ts)
+		if (!buildRoadDeck(ctx, roadPhys, baker)) { buildRoads(ctx, roadPhys, baker); buildJunctions(ctx, baker); }   // [I] one continuous road deck (old builders only for maps without a road net)
 
 		// buildings: exteriors + hollow shells with rooms
 		const buildings = new BuildingBuilder(ctx);
@@ -176,6 +207,9 @@ export function buildRealismWorld(world: World, seed?: number): void
 		const landmarks = new LandmarkBuilder(ctx, city, furniture);
 		landmarks.build(buildings.plans);
 		new HotelBuilder(ctx).build();   // hotels (lobby, stairs, lazy guest floors)
+		try { buildClubShells(ctx); } catch (e) { console.warn('[Realism] club shells failed', e); }   // 4-floor neon clubs (doors before finalize)
+		try { buildPoliceStations(ctx); } catch (e) { console.warn('[Realism] police stations failed', e); }   // [D] renovated police + sheriff (doors before finalize)
+		try { buildMountainHomes(ctx); } catch (e) { console.warn('[Realism] mountain homes failed', e); }   // [G] mountainside mansions + homes (doors before finalize)
 		ctx.doors.finalize();
 
 		city.build();
@@ -189,7 +223,9 @@ export function buildRealismWorld(world: World, seed?: number): void
 		ctx.phys.commit();
 		ctx.bphys.commit();
 		roadPhys.commit();
+		policeTerrainPit(data, true);   // [D] garage pit in the terrain collider
 		buildTerrainCollider(ctx);
+		policeTerrainPit(data, false);   // [D]
 
 		if (signals) world.registerUpdatable(signals);
 		world.registerUpdatable(ctx.doors);
@@ -198,11 +234,17 @@ export function buildRealismWorld(world: World, seed?: number): void
 		const perf = new RealismPerformance(ctx, water, signals);
 		try { buildTraffic(ctx, signals); }   // NPC traffic on the road lanes, carjacking (RealismTraffic.ts); sets w.realismTraffic
 		catch (e) { console.warn('[Realism] traffic failed to build', e); }
+		try { installVehicleFire(ctx); }   // [AE] vehicle health / smoke / fire / explosions; sets window.RealismVehicleDamage
+		catch (e) { console.warn('[Realism] vehicle fire failed', e); }
 		world.registerUpdatable(perf);
 		w.realismPerformance = perf;
 		w.realismCtx = ctx;
 		world.registerUpdatable(new RealismPlayer(ctx));       // player.scale on every Character; sets w.realismPlayerScale (C5)
 		world.registerUpdatable(new WeaponSystem(ctx));   // weapons, wheel (Tab), aiming, audio; sets w.realismWeapons
+		try { world.registerUpdatable(new RealismStatusSystem(ctx)); world.registerUpdatable(new TaserCuffsSystem(ctx)); world.registerUpdatable(new CharacterAnimSystem(ctx)); }   // [B] ragdoll + w.realismStatus, taser / cuffs, door + vehicle poses
+		catch (e) { console.warn('[Realism] status / animation systems failed', e); }   // [B]
+		try { buildIdleAnim(ctx); } catch (e) { console.warn('[idle] init failed', e); }   // [L] idle layer + fidgets (RealismIdleAnim.ts, updateOrder 8.65 after the ragdoll, before charAnim); sets w.realismIdle
+		buildJiggle(ctx);   // [J] jiggle (RealismJiggle.ts, updateOrder 8.95 after the ragdoll / IK poses); sets w.realismJiggle
 
 		buildEconomy(ctx);   // money, bank card, jobs (RealismEconomy.ts, RealismJobs.ts); sets w.realismEconomy, w.realismJob
 		const tuning = new VehicleTuning(ctx);          // paint / suspension / handling / engine / brakes; sets w.realismVehicleTuning
@@ -220,10 +262,13 @@ export function buildRealismWorld(world: World, seed?: number): void
 		world.registerUpdatable(new InteractionSystem(ctx, interactionStore, furniture));   // beds, seats, toilet, shower, fridge, stove, lights, laptop
 		world.registerUpdatable(new RealismSwim(ctx));         // swimming in the sea / lake
 		buildInternet(ctx);   // laptop OS + websites, social media, properties (C9, C10)
+		try { buildForSale(ctx); } catch (e) { console.warn('[Realism] for-sale signs failed', e); }   // [G] For Sale signs, realtor calls, dialer, property markers
 		try { buildLegalJobs(ctx); }   // DOT / construction / electrician / community service, inventory (C13)
 		catch (e) { console.warn('[Realism] legal jobs failed to build', e); }
 		try { buildIllegal(ctx); }   // hotwire (C12), chop shop, hideouts, Lean / Weed / Coke jobs, clubs
 		catch (e) { console.warn('[Realism] illegal content failed to build', e); }
+		try { buildCivil(ctx); }   // [C] shops, clothing + wardrobes, friends / contacts, rides, gig deliveries
+		catch (e) { console.warn('[Realism] civil systems failed to build', e); }
 		const summary = {
 			ms: Date.now() - t0,
 			buildings: buildings.stats,
@@ -248,6 +293,7 @@ export function buildRealismWorld(world: World, seed?: number): void
 
 		attachRealismUI(world, ctx, loadingManager);   // menus, settings, phone, day / night
 		new RealismLawEnforcement(ctx);   // local police equipment, reports, radio and dispatch
+		try { new RealismPatrol(ctx); } catch (e) { console.warn('[Realism] patrol failed', e); }   // [D] traffic stops, questioning, arrests, dispatch calls
 		buildScenarios(ctx, loadingManager);
 	}, 50);
 }
@@ -308,6 +354,12 @@ function buildScenarios(ctx: RealismCtx, loadingManager: LoadingManager): void
 
 function buildWater(ctx: RealismCtx): WaterSet
 {
+	// [AE] new Gerstner water (graphics.newWater, default on); the old Sketchbook ocean below is the fallback
+	if (waterSettings(ctx.cfg).enabled)
+	{
+		try { const nw = buildNewWater(ctx); return { meshes: nw.meshes, shaderMats: nw.shaderMats, oceans: nw.oceans, simple: nw.simple }; }
+		catch (e) { console.warn('[Realism] new water failed, using the old ocean', e); }
+	}
 	const world = ctx.world, data = ctx.data;
 	const out: WaterSet = { meshes: [], shaderMats: [], oceans: [], simple: null };
 	const sea = new THREE.Mesh(new THREE.PlaneBufferGeometry(8000, 8000, 1, 1), new THREE.MeshBasicMaterial());
@@ -676,6 +728,13 @@ function buildTrees(ctx: RealismCtx): void
 	const density = vs.density.trees;
 	const lod = new TreeLOD(ctx, sets);
 	const geoms = treeGeometries();
+	// old city.props.tree / pineTree overrides: only for a kind without models in vegetation
+	const legacy: { [name: string]: AssetOverride } = {};
+	for (const name in sets) if (sets.hasOwnProperty(name) && !sets[name].custom && treeOv && treeOv[name]) legacy[name] = treeOv[name];
+	// [AB] procedural ez-trees near the camera (graphics.proceduralTrees); a kind whose built-in
+	// meshes are swapped for a city.props model keeps that model
+	const pts = treeSettings(ctx.cfg, ctx.presetName, ctx.preset);
+	const proc = pts.enabled ? new ProceduralTrees(world.graphicsWorld, pts, (params: any) => phong(world, params), () => world.camera) : null;
 	const groups: { [key: string]: number[] } = {};
 	const keys: string[] = [];
 	const userOf: number[] = [];
@@ -729,18 +788,25 @@ function buildTrees(ctx: RealismCtx): void
 		ctx.cull.add(mesh, 'tree', center, radius);
 		mesh.userData.treeGroup = variant < 2 ? 'pineTree' : 'tree';
 		for (let i = 0; i < list.length; i++) { const t = data.trees[list[i]]; lod.add(t.x, t.y, t.z, t.r, mesh.userData.treeGroup, mesh, i); }
+		const legacyOv = legacy[mesh.userData.treeGroup];
+		if (proc && !(legacyOv && (legacyOv.model || legacyOv.disabled)))
+			for (let i = 0; i < list.length; i++) { const t = data.trees[list[i]]; proc.add(t.x, t.y, t.z, t.r, t.s, 0.9 + ((i * 37) % 20) / 100, t.type, mesh, i); }
 		treeMeshes.push({ mesh: mesh, list: list, variant: variant, user: user });
 	}
 	if (thinned > 0) console.log('[Realism] vegetation.density.trees ' + density + ': ' + (data.trees.length - thinned) + ' of ' + data.trees.length + ' trees kept');
-	// old city.props.tree / pineTree overrides: only for a kind without models in vegetation
-	const legacy: { [name: string]: AssetOverride } = {};
-	for (const name in sets) if (sets.hasOwnProperty(name) && !sets[name].custom && treeOv && treeOv[name]) legacy[name] = treeOv[name];
 	swapTreeModels(ctx, treeMeshes.filter((t) => t.user < 0), legacy);
-	if (lod.active)
+	// the Settings menu sizes its tree slider from this, even while the ez-trees are drawn
+	if (lod.active) (world as any).realismTreeLOD = lod;
+	const startGlbLod = () => { if (lod.active) world.registerUpdatable(lod); };
+	if (proc) proc.finish();
+	if (proc && proc.stats.trees > 0)
 	{
-		world.registerUpdatable(lod);
-		(world as any).realismTreeLOD = lod;
+		// [AB] the ez-trees replace your .glb tree models; if they can't load, those come back
+		world.registerUpdatable(proc);
+		(world as any).realismTrees = proc;
+		proc.load(undefined, startGlbLod);
 	}
+	else startGlbLod();
 }
 
 // --- Baked sun shadows (ray cast once at load) ------------------------------------

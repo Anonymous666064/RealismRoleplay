@@ -9,6 +9,7 @@
  * (world as any).realismLaptop = { open(opts?: { onClose?: () => void; location?: string }): void; close(): void; isOpen: boolean }
  *   A14 calls open() after its walk-to-desk animation. For testing: (world as any).realismLaptop.open().
  *   location: a url ('svrealty.sv', 'viewtube.sv/watch?v=v3') or a site name to start on.
+ *   os: 'club' + club: <index> boots the club boss OS instead (RealismClubOS.ts, (world as any).realismClubOS).
  * Also sets (world as any).realismProperties (C10), realismSocial, realismGuides.
  *
  * Input: while open, realismSetUIBlocking('laptop', true) (called before the mouse is released),
@@ -121,9 +122,15 @@ export class RealismLaptop implements IUpdatable, LaptopLike
 	{
 		const self = this;
 		return {
-			open(opts?: { onClose?: () => void; location?: string }): void { self.open(opts); },
-			close(): void { self.close(); },
-			get isOpen(): boolean { return self.isOpen; },
+			open(opts?: { onClose?: () => void; location?: string; os?: string; club?: number }): void
+			{
+				// Club boss laptop: boots the separate club OS (RealismClubOS.ts), not this browser.
+				const cos = self.world && self.world.realismClubOS;
+				if (opts && opts.os === 'club' && cos && typeof cos.open === 'function') { cos.open(opts); return; }
+				self.open(opts);
+			},
+			close(): void { self.close(); const cos = self.world && self.world.realismClubOS; if (cos && cos.isOpen) cos.close(); },
+			get isOpen(): boolean { const cos = self.world && self.world.realismClubOS; return self.isOpen || !!(cos && cos.isOpen); },
 			go(url: string): void { self.go(url); },
 		};
 	}

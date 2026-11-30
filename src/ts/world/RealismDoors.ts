@@ -23,6 +23,12 @@
  *  - Owned properties (C10, (world as any).realismProperties): the outer doors of a building the
  *    player owns ('b' + building index) are the player's: L locks / unlocks them even if they were
  *    a private NPC home or a closed building. Selling restores the old state.
+ *  - [F] Hand-driven doors (RealismCharAnim): toggle() still sets the target at once (prompts, locks and NPC
+ *    logic see the new state immediately), then hands the door to world.realismCharAnim.doorUsed(). The anim
+ *    system may take the leaf over with beginDrive(i, owner) and move it with setOpenAmount(i, s, owner) in
+ *    step with the hand on the handle (gripPoint()); endDrive() hands it back and the door finishes on its
+ *    own. A driven door that gets no setOpenAmount() for DRIVE_TIMEOUT s is released automatically, and with
+ *    no anim system the door simply animates itself as before.
  */
 
 import * as THREE from 'three';
@@ -78,6 +84,21 @@ interface Door
 	orig: number;        // bit 1 privateHome, 2 fixed, 4 locked: state before it became owned
 	// closed door segment, for distance tests (xz)
 	ax: number; az: number; bx: number; bz: number;
+	driver: any;        // [F] who moves the leaf by hand (RealismCharAnim), null = animates itself
+	driveIdle: number;  // [F] seconds since the driver last set the open amount
+}
+
+/** [F] Current pose of a door, for the hand-driven door animation. */
+export interface DoorPose
+{
+	index: number; kind: DoorKind;
+	x: number; y: number; z: number;     // anchor (hinge / left edge), world
+	rot: number;                          // closed yaw
+	yaw: number;                          // current leaf yaw (hinged; = rot otherwise)
+	w: number; h: number; t: number;
+	openAngle: number;
+	s: number; target: number; speed: number;
+	partner: number; locked: boolean; driven: boolean;
 }
 
 interface DoorBatch
@@ -101,6 +122,9 @@ const USE_RANGE = 2.2;
 const COLLIDER_RANGE = 15;
 const POOL_MAX = 24;
 const GRID = 16;
+const DRIVE_TIMEOUT = 0.35;       // [F] a driven door with no update for this long animates itself again
+const HANDLE_IN = 0.10;           // [F] handle centre: this far in from the latch edge (matches writeDoor's knob)
+const HANDLE_Y = 0.96;            //     and this high above the door's floor
 
 export class DoorSystem implements IUpdatable
 {
@@ -176,6 +200,7 @@ export class DoorSystem implements IUpdatable
 			bIndex: /^b\d+$/.test(spec.group || '') ? parseInt((spec.group as string).substring(1), 10) : -1,
 			owned: false, orig: 0,
 			ax: spec.x, az: spec.z, bx: spec.x + spec.width * c, bz: spec.z - spec.width * s,
+			driver: null, driveIdle: 0,
 		};
 		if (kind === 'hangar') batch.maxSlide = Math.max(batch.maxSlide, spec.width / 2);
 		const idx = this.doors.length;
@@ -385,6 +410,13 @@ export class DoorSystem implements IUpdatable
 		{
 			const di = this.moving[i];
 			const d = this.doors[di];
+			if (d.driver !== null)
+			{
+				// [F] moved by a hand (RealismCharAnim); falls back to animating itself if the driver went quiet
+				d.driveIdle += dt;
+				if (d.driveIdle <= DRIVE_TIMEOUT) continue;
+				d.driver = null;
+			}
 			const step = d.speed * dt;
 			if (d.s < d.target) d.s = Math.min(d.target, d.s + step); else d.s = Math.max(d.target, d.s - step);
 			this.writeDoor(d);
@@ -428,11 +460,17 @@ export class DoorSystem implements IUpdatable
 		const d = this.doors[i];
 		if (d === undefined) return false;
 		if (d.lawEnforcementOnly && !this.hasLawEnforcementAccess()) { this.flash('Law enforcement only'); return false; }
-		if (d.locked) { this.flash(d.privateHome ? 'Private residence' : (d.fixed ? 'Boarded up' : 'Locked')); return false; }
+		if (d.locked)
+		{
+			this.flash(d.privateHome ? 'Private residence' : (d.fixed ? 'Boarded up' : 'Locked'));
+			try { const ca = (this.ctx.world as any).realismCharAnim; if (ca && typeof ca.doorLocked === 'function') ca.doorLocked(this.doorInfo(i)); } catch (e) { /* [F] tries the handle */ }
+			return false;
+		}
 		this.promptKey = '';
 		const target = d.target > 0.5 ? 0 : 1;
 		this.setTarget(i, target);
 		if (d.partner >= 0) this.setTarget(d.partner, target);
+		try { const ca = (this.ctx.world as any).realismCharAnim; if (ca) ca.doorUsed(this.doorInfo(i), target === 1, 'player'); } catch (e) { /* [B] reach / push animation */ }
 		return true;
 	}
 
@@ -505,23 +543,157 @@ export class DoorSystem implements IUpdatable
 	}
 
 	/** Centre of door i's closed opening and its outward facing (local +z of the building). */
-	public doorInfo(i: number): { x: number; y: number; z: number; rot: number; width: number; label: string; locked: boolean; privateHome: boolean } | null
+	public doorInfo(i: number): { x: number; y: number; z: number; rot: number; width: number; label: string; locked: boolean; privateHome: boolean; index: number; kind: DoorKind } | null
 	{
 		const d = this.doors[i];
 		if (d === undefined) return null;
 		const w = d.partner >= 0 ? d.w * 2 : d.w;
 		const c = Math.cos(d.rot), s = Math.sin(d.rot);
 		const mx = (d.ax + d.bx) / 2 + (d.partner >= 0 ? (d.w / 2) * c : 0), mz = (d.az + d.bz) / 2 - (d.partner >= 0 ? (d.w / 2) * s : 0);
-		return { x: mx, y: d.y, z: mz, rot: d.rot, width: w, label: d.label, locked: d.locked, privateHome: d.privateHome };
+		return { x: mx, y: d.y, z: mz, rot: d.rot, width: w, label: d.label, locked: d.locked, privateHome: d.privateHome, index: i, kind: d.kind };
 	}
+
+	// -----------------------------------------------------------------------
+	// [F] hand-driven doors (RealismCharAnim)
+	// -----------------------------------------------------------------------
+
+	/** Leaf yaw of door i at open amount s (hinged), else its closed yaw. */
+	private yawAt(d: Door, s: number): number
+	{
+		return d.kind === 'hinged' ? d.rot + d.openAngle * smooth(Math.max(0, Math.min(1, s))) : d.rot;
+	}
+
+	/** Current pose of door i (null if unknown). */
+	public doorPose(i: number): DoorPose | null
+	{
+		const d = this.doors[i];
+		if (d === undefined) return null;
+		return { index: i, kind: d.kind, x: d.x, y: d.y, z: d.z, rot: d.rot, yaw: this.yawAt(d, d.s), w: d.w, h: d.h, t: d.t, openAngle: d.openAngle,
+			s: d.s, target: d.target, speed: d.speed, partner: d.partner, locked: d.locked, driven: d.driver !== null };
+	}
+
+	/**
+	 * Which face of door i's moving part a world point (x, z) is on, at open amount s: +1 = the leaf's local +z
+	 * face, -1 = its -z face.
+	 */
+	public sideOf(i: number, x: number, z: number, s?: number): number
+	{
+		const d = this.doors[i];
+		if (d === undefined) return 1;
+		const yaw = this.yawAt(d, s === undefined ? d.s : s);
+		const c = Math.cos(yaw), sn = Math.sin(yaw);
+		const lz = (x - d.x) * sn + (z - d.z) * c;
+		const mid = d.kind === 'hangar' ? 0.12 + d.t / 2 : 0;
+		return lz >= mid ? 1 : -1;
+	}
+
+	/**
+	 * World point a hand grips on door i at open amount s, on face `side` (+1 / -1, see sideOf()):
+	 *  - hinged: the handle (knob), in from the latch edge, as drawn by writeDoor();
+	 *  - rollup: on the panel, `along` metres from its left edge, `height` above its bottom edge (palm);
+	 *  - hangar: the inner edge of the leaf on the `along` side of the middle, `height` above the floor (palm).
+	 * Allocation free; returns out.
+	 */
+	public gripPoint(i: number, s: number, side: number, out: THREE.Vector3, along?: number, height?: number): THREE.Vector3
+	{
+		const d = this.doors[i];
+		if (d === undefined) return out.set(0, 0, 0);
+		const ss = smooth(Math.max(0, Math.min(1, s)));
+		const sg = side < 0 ? -1 : 1;
+		let lx: number, ly: number, lz: number;
+		if (d.kind === 'hinged')
+		{
+			lx = Math.max(0.1, d.w - 0.13) + 0.03;                 // knob centre (writeDoor: kx .. kx + 0.06)
+			if (lx > d.w - 0.05) lx = d.w - HANDLE_IN;
+			ly = HANDLE_Y;
+			lz = sg * (d.t / 2 + 0.045);
+		}
+		else if (d.kind === 'rollup')
+		{
+			const lift = ss * (d.h - 0.3);
+			lx = Math.max(0.2, Math.min(d.w - 0.2, along === undefined ? d.w / 2 : along));
+			ly = Math.min(d.h, lift + Math.max(0, height === undefined ? 0.05 : height));
+			lz = sg * (d.t / 2 + 0.02);
+		}
+		else
+		{
+			const sl = ss * (d.w / 2);
+			const leftLeaf = along === undefined ? true : along < d.w / 2;
+			lx = leftLeaf ? d.w / 2 - sl - 0.15 : d.w / 2 + sl + 0.15;
+			ly = height === undefined ? 1.1 : height;
+			lz = sg > 0 ? 0.12 + d.t + 0.02 : 0.10;
+		}
+		const yaw = this.yawAt(d, s);
+		const c = Math.cos(yaw), sn = Math.sin(yaw);
+		return out.set(d.x + lx * c + lz * sn, d.y + ly, d.z - lx * sn + lz * c);
+	}
+
+	/** Takes door i (and its partner) over: from now on only setOpenAmount() by `owner` moves it. False if unknown. */
+	public beginDrive(i: number, owner: any): boolean
+	{
+		const d = this.doors[i];
+		if (d === undefined || !this.finalized || !owner) return false;
+		if (d.driver !== null && d.driver !== owner) return false;          // one hand at a time (a quiet driver times out)
+		const take = (j: number) =>
+		{
+			const e = this.doors[j];
+			e.driver = owner; e.driveIdle = 0;
+			if (!e.moving) { e.moving = true; this.moving.push(j); }        // the watchdog runs in the moving list
+		};
+		take(i);
+		if (d.partner >= 0 && (this.doors[d.partner].driver === null || this.doors[d.partner].driver === owner)) take(d.partner);
+		return true;
+	}
+
+	/** Sets door i's (and its partner's) open amount 0..1 while `owner` drives it. Geometry + colliders follow at once. */
+	public setOpenAmount(i: number, s: number, owner: any): boolean
+	{
+		const d = this.doors[i];
+		if (d === undefined || d.driver !== owner || owner === null) return false;
+		const v = Math.max(0, Math.min(1, s));
+		this.applyOpen(d, v);
+		if (d.partner >= 0 && this.doors[d.partner].driver === owner) this.applyOpen(this.doors[d.partner], v);
+		this.upload();
+		return true;
+	}
+
+	private applyOpen(d: Door, s: number): void
+	{
+		d.driveIdle = 0;
+		if (d.s === s) return;
+		d.s = s;
+		this.writeDoor(d);
+		if (d.bodies.length) this.poseBodies(d);
+	}
+
+	/** Hands door i (and its partner) back: it finishes towards its target on its own. */
+	public endDrive(i: number, owner: any): void
+	{
+		const d = this.doors[i];
+		if (d === undefined) return;
+		const rel = (j: number) =>
+		{
+			const e = this.doors[j];
+			if (e.driver !== owner) return;
+			e.driver = null; e.driveIdle = 0;
+			if (!e.moving && e.s !== e.target) { e.moving = true; this.moving.push(j); }
+		};
+		rel(i);
+		if (d.partner >= 0) rel(d.partner);
+	}
+
+	/** True while a hand moves door i. */
+	public isDriven(i: number): boolean { const d = this.doors[i]; return d !== undefined && d.driver !== null; }
 
 	/** Swings door i (and its partner) open for an NPC walking through, whatever its lock, and closes it after `hold` seconds. */
 	public npcPass(i: number, hold: number = 1.6): void
 	{
 		const d = this.doors[i];
 		if (d === undefined || !this.finalized || d.lawEnforcementOnly) return;
+		const wasClosed = d.target < 0.5;     // [F] (the old check ran after setTarget(1), so NPCs never reached)
 		this.setTarget(i, 1);
 		if (d.partner >= 0) this.setTarget(d.partner, 1);
+		try { const ca = (this.ctx.world as any).realismCharAnim; if (ca && wasClosed) ca.doorUsed(this.doorInfo(i), true, 'npc'); } catch (e) { /* [B] NPC reach */ }
 		for (let k = 0; k < this.npcCloses.length; k++) if (this.npcCloses[k].i === i) { this.npcCloses[k].t = hold; return; }
 		this.npcCloses.push({ i: i, t: hold });
 	}

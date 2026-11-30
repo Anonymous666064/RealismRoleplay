@@ -13,6 +13,8 @@ import { SwitchingSeats } from '../characters/character_states/vehicles/Switchin
 import { EntityType } from '../enums/EntityType';
 import { IWorldEntity } from '../interfaces/IWorldEntity';
 
+const _impactPoint = new THREE.Vector3();   // [AE] scratch for reportImpact
+
 export abstract class Vehicle extends THREE.Object3D implements IWorldEntity
 {
 	public updateOrder: number = 2;
@@ -50,6 +52,8 @@ export abstract class Vehicle extends THREE.Object3D implements IWorldEntity
 		// Collision body
 		this.collision = new CANNON.Body({ mass: 50 });
 		this.collision.material = mat;
+		(this.collision as any).realismVehicle = this;   // [AE] body -> vehicle (bullets, explosions)
+		this.collision.addEventListener('collide', (e: any) => this.reportImpact(e));   // [AE] crash damage
 
 		// Read GLTF
 		this.readVehicleData(gltf);
@@ -75,6 +79,32 @@ export abstract class Vehicle extends THREE.Object3D implements IWorldEntity
 		});
 
 		this.help = new THREE.AxesHelper(2);
+	}
+
+	/**
+	 * [AE] First contact of the chassis with something: the impulse (relative normal speed x reduced mass)
+	 * goes to window.RealismVehicleDamage.onImpact (RealismVehicleFire.ts) for this car, and for a traffic
+	 * car it hit. Nothing happens when that system is off. Below 3 m/s nothing is reported.
+	 */
+	private reportImpact(e: any): void
+	{
+		const vd = typeof window !== 'undefined' ? (window as any).RealismVehicleDamage : null;
+		if (!vd || typeof vd.onImpact !== 'function' || !e || !e.contact) return;
+		let vn = 0;
+		try { vn = Math.abs(e.contact.getImpactVelocityAlongNormal()); } catch (err) { return; }
+		if (!(vn >= 3)) return;
+		const other: any = e.body;
+		const m1 = this.collision.mass > 0 ? this.collision.mass : 50;
+		const m2 = other && other.mass > 0 && other.type !== 4 ? other.mass : 0;    // static / kinematic = immovable
+		const mEff = m2 > 0 ? m1 * m2 / (m1 + m2) : m1;
+		const c = e.contact;
+		_impactPoint.set(c.bi.position.x + c.ri.x, c.bi.position.y + c.ri.y, c.bi.position.z + c.ri.z);
+		try
+		{
+			vd.onImpact(this, vn * mEff, _impactPoint);
+			if (other && other.realismTraffic) vd.onImpact(other, vn * mEff, _impactPoint);
+		}
+		catch (err) { /* never break the physics step */ }
 	}
 
 	public noDirectionPressed(): boolean

@@ -27,13 +27,16 @@ import { GeoAccum, Frame, box, boxC, cyl, cylX, cylZ, seeded } from './RealismGe
 import { AssetPart, partsFrom } from './RealismAssets';
 import { Building, Road, Hood } from './RealismMapData';
 import { phong, canvasTexture } from './RealismMaterials';
+import { buildHoodClutter } from './RealismHoodClutter';   // [K]
 import { MatrixBatcher, ScatterSpace, scatterSpace, houseKeepOut, inKeepOut, local, roadAt, yawX } from './RealismScatter';
 
 const BIG = 256;
 const POLE_H = 9.4;
 /** Wire attachment points on a pole, local: left arm, right arm, phone cable. */
 const ATTACH = [[-0.9, 8.92, 0], [0.9, 8.92, 0], [0, 6.6, -0.24]];
-const ROAD_LIFT: { [k: string]: number } = { street: 0.08, avenue: 0.1, rural: 0.08, highway: 0.12 };
+import { ROAD_LIFT as DECK_LIFT } from './RealismRoadNet';   // [I] one deck height for every road kind
+import { seatSink } from './RealismSeating';   // [M]
+const ROAD_LIFT: { [k: string]: number } = { street: DECK_LIFT, avenue: DECK_LIFT, rural: DECK_LIFT, highway: DECK_LIFT };   // [I]
 
 const WOOD = [0.34, 0.27, 0.2], WOOD_D = [0.26, 0.2, 0.15], GREY = [0.45, 0.46, 0.47], DARK = [0.1, 0.1, 0.11];
 const Y_AXIS = new THREE.Vector3(0, 1, 0), X_AXIS = new THREE.Vector3(1, 0, 0), Z_AXIS = new THREE.Vector3(0, 0, 1), UP = new THREE.Vector3(0, 1, 0);
@@ -557,9 +560,7 @@ class HoodDresser
 			const p = pts[k];
 			const nx = -tz, nz = tx;
 			const lx = p.x + nx * hw, lz = p.z + nz * hw, rx = p.x - nx * hw, rz = p.z - nz * hw;
-			const cy = Math.max(p.y, data.heightAt(p.x, p.z)) + lift;
-			const ly = Math.max(Math.max(p.y, data.heightAt(lx, lz)) + lift, cy - 0.05);
-			const ry = Math.max(Math.max(p.y, data.heightAt(rx, rz)) + lift, cy - 0.05);
+			const cy = p.y + lift, ly = cy, ry = cy;   // [I] the deck is flat across, at profile + lift (RealismRoadNet)
 			return { L: [lx, ly, lz], R: [rx, ry, rz] };
 		};
 		const e0 = edge(i), e1 = edge(i + 1);
@@ -778,6 +779,7 @@ class HoodDresser
 				{
 					const y = data.heightAt(p[0], p[1]) - 0.04, ry = b.rot + (this.rnd() - 0.5) * 1.2 + (this.rnd() < 0.3 ? Math.PI : 0);
 					this.batch.add('couch', this.rnd() < 0.5 ? 0 : 1, p[0], y, p[1], ry, 1, 1, 1, 'detail', BIG, true);
+					seatSink(this.ctx, 'couch', p[0], y + 0.04, p[1], ry, -1, { w: 2.0, d: 0.9, top: 0.5 }, 'hood');   // [M] dumped couch you can sit on
 					this.ctx.phys.box(p[0], y + 0.45, p[1], 1.0, 0.45, 0.46, ry);
 					this.colliders++;
 					this.sp.addRect(p[0], p[1], 1.2, 0.6, ry);
@@ -826,6 +828,7 @@ export function buildHoodDetails(ctx: RealismCtx): { [k: string]: number }
 	const d = new HoodDresser(ctx, sp, batch);
 	d.polesAndLines();
 	const junk = d.fencesAndJunk();
+	const clutter = buildHoodClutter(ctx, sp);   // [K] sidewalk wear, burnt cars, dumpsters, hoops, cabinets, torn chain-link, porch clutter
 	const decals = d.roadWear();
 	d.weeds();
 	d.finish();
@@ -833,7 +836,7 @@ export function buildHoodDetails(ctx: RealismCtx): { [k: string]: number }
 	const out: { [k: string]: number } = {
 		poles: d.poles.length, spans: d.spans, serviceDrops: d.drops, shoes: batch.counts.hangingShoes || 0,
 		fencePanels: junk.fences, carts: junk.carts, couches: junk.couches, tirePiles: junk.tires,
-		roadDecals: decals, weeds: batch.counts.weeds || 0, colliders: d.colliders,
+		roadDecals: decals, weeds: batch.counts.weeds || 0, colliders: d.colliders + (clutter.colliders || 0), clutterMeshes: clutter.meshes || 0, clutterTriangles: clutter.triangles || 0,
 		instancedMeshes: batch.meshCount, wireMeshes: d.wireMeshes, instances: batch.instanceCount,
 	};
 	console.log('[Realism] Neighbourhood details', out);

@@ -16,6 +16,7 @@ import { RealismCtx } from './RealismContext';
 import { GeoAccum, Frame, boxC, box, cyl, hash01 } from './RealismGeometry';
 import { AssetInstancer, partsFrom, AssetPart } from './RealismAssets';
 import { InteriorPlan, Room } from './RealismBuildings';
+import { bathKindFor } from './RealismInteriorKit';   // [K]
 
 interface Item { w: number; d: number; h: number; solid?: boolean; }
 
@@ -77,6 +78,8 @@ export const FURNITURE: { [name: string]: Item } = {
 	telescope: { w: 0.6, d: 0.6, h: 1.5 },
 	cell: { w: 2.5, d: 3.0, h: 2.8 },
 	laptop: { w: 0.36, d: 0.27, h: 0.25 },
+	showerStall: { w: 0.9, d: 0.9, h: 2.0 },          // [K] small bathrooms: corner shower (tray, glass, riser)
+	tubSurround: { w: 1.7, d: 0.03, h: 1.95 },        // [K] tiled splash panel behind a bathtub
 };
 
 const WOOD = [0.5, 0.34, 0.22], DARKWOOD = [0.32, 0.21, 0.14], WHITE = [0.94, 0.94, 0.93], STEEL = [0.7, 0.71, 0.73], BLACK = [0.08, 0.08, 0.09];
@@ -430,6 +433,21 @@ function makeFurniture(ctx: RealismCtx, name: string, v: number): AssetPart[]
 			}
 			boxC(s, f, 0, 1.15, D / 2 + 0.1, 0.9, 0.06, 0.06, STEEL); boxC(s, f, 0, 1.15, D / 2 + 0.1, 0.06, 0.9, 0.06, STEEL);
 			break;
+		case 'showerStall':   // [K] tray + two glass sides + riser/head on the back wall, opening to the front
+			box(s, f, -W / 2, 0, -D / 2, W / 2, 0.08, D / 2, WHITE);
+			box(s, f, -W / 2 + 0.05, 0.08, -D / 2 + 0.05, W / 2 - 0.05, 0.085, D / 2 - 0.05, [0.82, 0.86, 0.88]);
+			box(s, f, -W / 2, 0.08, -D / 2, -W / 2 + 0.012, 1.95, D / 2, [0.72, 0.82, 0.86]);
+			box(s, f, -W / 2, 1.95, -D / 2, W / 2, 1.98, -D / 2 + 0.03, STEEL);
+			box(s, f, -W / 2 + 0.012, 1.95, D / 2 - 0.02, W / 2, 1.98, D / 2, STEEL);
+			box(s, f, W / 2 - 0.05, 0.08, D / 2 - 0.05, W / 2, 1.98, D / 2, STEEL);
+			box(s, f, -0.02, 0.9, -D / 2 + 0.01, 0.02, 1.9, -D / 2 + 0.05, STEEL);
+			box(s, f, -0.05, 1.86, -D / 2 + 0.05, 0.05, 1.9, -D / 2 + 0.3, STEEL);
+			cyl(s, f, 0, 1.82, -D / 2 + 0.3, 0.05, 0.07, 0.05, 8, STEEL);
+			break;
+		case 'tubSurround':   // [K] tile panel from the tub rim up (sits 2 cm off the wall: never coplanar with it)
+			box(s, f, -W / 2, 0.56, -D / 2, W / 2, H, D / 2, v === 1 ? [0.78, 0.84, 0.86] : [0.88, 0.89, 0.88]);
+			for (let i = 1; i < 6; i++) box(s, f, -W / 2, 0.56 + i * 0.23, D / 2, W / 2, 0.57 + i * 0.23, D / 2 + 0.003, [0.7, 0.72, 0.72]);
+			break;
 		case 'ceilingLight':
 			cyl(a, f, 0, -0.02, 0, 0.02, 0.26, 0.26, 12, WHITE, true);
 			cyl(g, f, 0, -0.07, 0, 0.05, 0.22, 0.24, 12, [1, 1, 1], true);
@@ -467,6 +485,9 @@ function makeFurniture(ctx: RealismCtx, name: string, v: number): AssetPart[]
 
 interface Placed { x0: number; z0: number; x1: number; z1: number; cx?: number; cz?: number; rot?: number; wall?: string; }
 
+/** [K] test hook: every placed item (plan, room, name, local x/z, local yaw). */
+export const INTERIOR_AUDIT: { sink: (plan: any, room: any, name: string, x: number, z: number, rot: number) => void } = { sink: null };
+
 class RoomFiller
 {
 	private ctx: RealismCtx;
@@ -478,6 +499,10 @@ class RoomFiller
 	public count = 0;
 	/** Room key for the lights of this room (RealismRoomLights), -1 = none. */
 	public roomKey = -1;
+	/** [K] dry run: placement is checked and reserved but nothing is emitted (bathroom layout trials). */
+	public dry = false;
+	public mark(): number { return this.placed.length; }
+	public rollback(m: number): void { this.placed.length = m; }
 
 	constructor(ctx: RealismCtx, inst: AssetInstancer, plan: InteriorPlan, room: Room, ri: number)
 	{
@@ -518,9 +543,11 @@ class RoomFiller
 	/** Puts the instance in the world. lx/lz is the item centre in building space, rot its yaw in building space. */
 	public put(name: string, lx: number, lz: number, rot: number, variant?: number, y?: number): void
 	{
+		if (this.dry) return;   // [K]
 		const it = FURNITURE[name];
 		const wp = this.plan.f.p(lx, y === undefined ? this.room.y : y, lz);
 		const ry = this.plan.b.rot + rot;
+		if (INTERIOR_AUDIT.sink) INTERIOR_AUDIT.sink(this.plan, this.room, name, lx, lz, rot);   // [K] interior audit (tests)
 		this.inst.add(name, { x: wp[0], y: wp[1], z: wp[2], ry: ry, room: this.roomKey }, 'interior', variant || 0, it.h > 0.5);
 		this.count++;
 		if (it.solid && this.ctx.cfg.house.interiors)
@@ -569,6 +596,52 @@ class RoomFiller
 				if (!this.free(r) || this.blocksWindow(r, it.h)) continue;
 				this.placed.push(r);
 				this.put(name, cx, cz, rot, variant);
+				r.wall = wch; r.cx = cx; r.cz = cz; r.rot = rot;
+				return r;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * [K] A bathroom fixture against a wall, with clearance kept free and reserved: `side` metres each side along
+	 * the wall and `front` metres in front of it (toilet 0.15 / 0.5). Corners first when at = 0 or 1.
+	 */
+	public fixture(name: string, walls: string, at: number, side: number, front: number, gap?: number): Placed
+	{
+		const it = FURNITURE[name];
+		const R = this.room;
+		const g = gap === undefined ? 0.01 : gap;
+		const tries = at >= 0 ? [at, 1 - at, 0.5, 0.25, 0.75, 0.1, 0.9] : [0.5, 0.25, 0.75, 0, 1, 0.1, 0.9];
+		for (let k = 0; k <= 20; k++) tries.push(k / 20);   // then a fine sweep along the wall
+		for (let wi = 0; wi < walls.length; wi++)
+		{
+			const wch = walls.charAt(wi);
+			const ns = wch === 'n' || wch === 's';
+			const len = ns ? R.x1 - R.x0 : R.z1 - R.z0;
+			const span = len - it.w - 2 * side;
+			if (span < -1e-6) continue;
+			for (let t = 0; t < tries.length; t++)
+			{
+				const u = (ns ? R.x0 : R.z0) + side + it.w / 2 + Math.max(0, span) * Math.max(0, Math.min(1, tries[t]));
+				let cx: number, cz: number, rot: number, r: Placed, big: Placed;
+				const dep = g + it.d;
+				if (ns)
+				{
+					cx = u; cz = wch === 'n' ? R.z0 + g + it.d / 2 : R.z1 - g - it.d / 2; rot = wch === 'n' ? 0 : Math.PI;
+					r = { x0: cx - it.w / 2, x1: cx + it.w / 2, z0: cz - it.d / 2, z1: cz + it.d / 2 };
+					big = wch === 'n' ? { x0: r.x0 - side, x1: r.x1 + side, z0: R.z0, z1: R.z0 + dep + front } : { x0: r.x0 - side, x1: r.x1 + side, z0: R.z1 - dep - front, z1: R.z1 };
+				}
+				else
+				{
+					cz = u; cx = wch === 'w' ? R.x0 + g + it.d / 2 : R.x1 - g - it.d / 2; rot = wch === 'w' ? Math.PI / 2 : -Math.PI / 2;
+					r = { x0: cx - it.d / 2, x1: cx + it.d / 2, z0: cz - it.w / 2, z1: cz + it.w / 2 };
+					big = wch === 'w' ? { x0: R.x0, x1: R.x0 + dep + front, z0: r.z0 - side, z1: r.z1 + side } : { x0: R.x1 - dep - front, x1: R.x1, z0: r.z0 - side, z1: r.z1 + side };
+				}
+				// the front clearance may run out of the room only if the room is that small: then this wall won't do
+				if (!this.free(big) || this.blocksWindow(r, it.h)) continue;
+				this.placed.push(big);
+				this.put(name, cx, cz, rot);
 				r.wall = wch; r.cx = cx; r.cz = cz; r.rot = rot;
 				return r;
 			}
@@ -675,7 +748,7 @@ export function buildInteriors(ctx: RealismCtx, plans: InteriorPlan[], inst: Ass
 	{
 		const plan = plans[p];
 		const b = plan.b;
-		if (b.custom === 'club') continue;
+		if (b.custom === 'club' || b.custom === 'mhome') continue;
 		for (let ri = 0; ri < plan.rooms.length; ri++)
 		{
 			const room = plan.rooms[ri];
@@ -687,6 +760,7 @@ export function buildInteriors(ctx: RealismCtx, plans: InteriorPlan[], inst: Ass
 			// ceiling light (always)
 			const c = F.center();
 			F.at('ceilingLight', c[0], c[1], 0, 0, true, room.y + room.h - 0.01);
+			if (abandoned && room.type === 'bath') { fillBath(F, room, true); total += F.count; continue; }   // [K] a filthy bathroom is still a bathroom
 			if (abandoned) { fillAbandoned(F, room); total += F.count; continue; }
 			if (b.kind === 'house' || b.style === 'house') fillHouseRoom(F, room, hood, b.sub || 'living');
 			else fillCityRoom(F, room, hood, b.sub || b.kind || 'lobby', b.kind || '');
@@ -705,11 +779,53 @@ function fillAbandoned(F: RoomFiller, room: Room): void
 	if (F.r(6) < 0.4) F.wall('armchair', 'nswe', -1, 10);
 }
 
+/**
+ * [K] A bathroom: bathtub (or a corner shower when the room is too small for one) on the wall facing the door,
+ * a toilet with 0.15 m each side and 0.5 m in front, a basin with its mirror; the door keep-out stays clear.
+ * The tiles and the light come from RealismBuildings / buildInteriors.
+ */
+function fillBath(F: RoomFiller, room: Room, hood: boolean): void
+{
+	const s = F.size();
+	const door = room.doors[0] || [(room.x0 + room.x1) / 2, room.z1];
+	const dS = Math.abs(door[1] - room.z1) < 0.25, dN = Math.abs(door[1] - room.z0) < 0.25, dW = Math.abs(door[0] - room.x0) < 0.25;
+	const far = dS ? 'n' : dN ? 's' : dW ? 'e' : 'w';                  // the wall facing the door
+	const sidesW = far === 'n' || far === 's' ? 'we' : 'ns';
+	const fit = bathKindFor(s[0], s[1]);
+	// try the best bathroom the room allows; drop to a shower, then a half bath, when the fixtures don't all fit
+	const kinds = fit === 'full' ? ['full', 'shower', 'half'] : fit === 'shower' ? ['shower', 'half'] : ['half'];
+	const layout = (kind: string, tAt: number): boolean =>
+	{
+		let wet: any = null;
+		if (kind === 'full') { wet = F.fixture('bathtub', far + sidesW, 0, 0, 0.55, 0.01); if (!wet) return false; }
+		if (kind === 'shower') { wet = F.fixture('showerStall', far + sidesW, 0, 0, 0.5, 0.01); if (!wet) return false; }
+		if (!F.fixture('toilet', sidesW + far, tAt, 0.16, 0.52) && !F.fixture('toilet', 'nswe', -1, 0.16, 0.52)) return false;
+		if (!F.fixture('bathSink', sidesW + far + 'nswe', 0.5, 0.05, 0.45) && !F.fixture('bathSink', 'nswe', -1, 0.04, 0.35)) return false;
+		if (wet && kind === 'full' && !F.dry)
+		{
+			// tiled splash panel over the tub's back rim, unless a window is right there
+			const nearWin = (room.windows || []).some((w) => Math.abs(w[0] - wet.cx) < 1.4 && Math.abs(w[1] - wet.cz) < 1.4);
+			if (!nearWin) { const bk = 0.38 - 0.017; F.put('tubSurround', wet.cx - Math.sin(wet.rot) * bk, wet.cz - Math.cos(wet.rot) * bk, wet.rot, hood ? 1 : 0); }
+		}
+		return true;
+	};
+	let pick = kinds[kinds.length - 1], pAt = 0.5;
+	search: for (const k of kinds) for (const tAt of [0.5, 0, 1])
+	{
+		const m = F.mark(); F.dry = true;
+		const ok = layout(k, tAt);
+		F.dry = false; F.rollback(m);
+		if (ok) { pick = k; pAt = tAt; break search; }
+	}
+	layout(pick, pAt);
+	if (hood && F.r(7) < 0.5) F.at('trashBag', room.x0 + 0.3, room.z0 + 0.3, F.r(8) * 6, 0);
+}
+
 function fillHouseRoom(F: RoomFiller, room: Room, hood: boolean, sub: string): void
 {
 	const s = F.size(), c = F.center();
 	const worn = hood ? 10 + Math.floor(F.r(1) * 2) : Math.floor(F.r(1) * 4);
-	if (sub === 'cabin')
+	if (sub === 'cabin' && room.type !== 'bath')   // [K] the cabin's bathroom gets real fixtures
 	{
 		F.wall('woodStove', 'n', 0.8);
 		F.wall('bed', 'w', 0.3, 2);
@@ -804,9 +920,7 @@ function fillHouseRoom(F: RoomFiller, room: Room, hood: boolean, sub: string): v
 			break;
 		}
 		case 'bath':
-			F.wall('bathtub', s[0] >= s[1] ? 'ns' : 'we', 0.5);
-			F.wall('toilet', 'ewns', 0.2);
-			F.wall('bathSink', 'ewns', 0.7);
+			fillBath(F, room, hood);
 			break;
 		case 'hall':
 			F.wall('plant', 'snew', 0.9);

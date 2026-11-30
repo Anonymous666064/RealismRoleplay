@@ -29,6 +29,8 @@ import { IUpdatable } from '../interfaces/IUpdatable';
 import { RealismCtx } from './RealismContext';
 import { HALF, CELL, VERTS } from './RealismMapData';
 import { RealismGPS, HudSettings, PlayerState, newPlayerState, readPlayer, Blip } from './RealismGPS';
+import { MapInfo, headingName, headingDeg } from './RealismMapInfo';   // [A] street / area strip
+import { attachMapMarkers } from './RealismMapMarkers';                 // [A]
 
 const BASE_PPM = 0.5;           // base image pixels per metre
 const TILE = 256;               // metres per detail tile
@@ -67,6 +69,12 @@ export const BLIP_STYLE: { [icon: string]: { bg: string; g: string } } = {
 	car: { bg: '#3498db', g: 'car' },
 	waypoint: { bg: '#c45cff', g: 'wp' },
 	north: { bg: 'rgba(12,14,18,0.85)', g: 'N' },
+	food: { bg: '#e17055', g: 'fork' },      // [A] restaurants
+	gas: { bg: '#00a3a3', g: 'G' },          // [A]
+	store: { bg: '#e67e22', g: '24' },       // [A] alias of shop
+	marker: { bg: '#f1c40f', g: '\u25CF' },  // [A] generic addMarker kind
+	story: { bg: '#f1c40f', g: '\u2605' },   // [W] next story mission (gold star)
+	storyReplay: { bg: '#4aa3d8', g: '\u21BB' },   // [W] completed story mission: replay
 };
 
 const spriteCache: { [key: string]: HTMLCanvasElement } = {};
@@ -119,6 +127,15 @@ export function blipSprite(icon: string, color: string, radius: number): HTMLCan
 					g.fillRect(m - w * 0.3, m - h * 0.8, w * 0.6, h * 0.6);
 					g.fillStyle = bg;
 					g.beginPath(); g.arc(m - w * 0.28, m + h * 0.48, h * 0.26, 0, Math.PI * 2); g.arc(m + w * 0.28, m + h * 0.48, h * 0.26, 0, Math.PI * 2); g.fill();
+				}
+				else if (st.g === 'fork')   // [A] fork + knife
+				{
+					g.lineWidth = Math.max(1, r * 0.16); g.lineCap = 'round';
+					const fx = m - r * 0.28, kx = m + r * 0.3, t = m - r * 0.55, b = m + r * 0.55;
+					g.beginPath(); g.moveTo(fx, t + r * 0.45); g.lineTo(fx, b); g.stroke();
+					for (let q = -1; q <= 1; q++) { g.beginPath(); g.moveTo(fx + q * r * 0.17, t); g.lineTo(fx + q * r * 0.17, t + r * 0.38); g.stroke(); }
+					g.beginPath(); g.moveTo(fx - r * 0.2, t + r * 0.4); g.lineTo(fx + r * 0.2, t + r * 0.4); g.stroke();
+					g.beginPath(); g.moveTo(kx, b); g.lineTo(kx, t); g.quadraticCurveTo(kx + r * 0.3, t + r * 0.3, kx, t + r * 0.55); g.stroke();
 				}
 				else if (st.g === 'wrench')
 				{
@@ -405,6 +422,13 @@ export class RealismMinimap implements IUpdatable
 	private wasLocked = false;
 	private drag = { down: false, x: 0, y: 0, sx: 0, sy: 0, moved: false, vx: 0, vz: 0 };
 	private keyHandler: (e: KeyboardEvent) => void = null;
+	// [A] info strip (street / area / heading / speed) and vehicle heading-up
+	public info: MapInfo = null;
+	private infoEl: HTMLElement = null;
+	private infoAcc = 1;
+	private infoText = '';
+	private hx = 0; private hz = -1;
+	private wasVehicle = false;
 
 	constructor(ctx: RealismCtx, gps: RealismGPS, settings: HudSettings)
 	{
@@ -413,6 +437,7 @@ export class RealismMinimap implements IUpdatable
 		this.gps = gps;
 		this.settings = settings;
 		this.map = new MapRenderer(ctx.data, settings.minimapDetail, settings.maxTiles);
+		try { this.info = new MapInfo(ctx.data); } catch (e) { this.info = null; }   // [A]
 		if (settings.minimap) this.buildDom();
 		if (settings.bigMap) this.bindKeys();
 		const self = this;
@@ -448,6 +473,16 @@ export class RealismMinimap implements IUpdatable
 			frame.appendChild(c);
 			frame.style.display = 'none';
 			document.body.appendChild(frame);
+			if (s.minimapInfo)   // [A] info strip inside the frame (inline styles: no CSS file needed)
+			{
+				try { if (window.getComputedStyle && window.getComputedStyle(frame).position === 'static') frame.style.position = 'relative'; } catch (e) { /* ignore */ }
+				const inf = document.createElement('div');
+				inf.className = 'rr-minimap-info';
+				inf.style.cssText = 'position:absolute;left:0;right:0;bottom:0;padding:2px 6px;font:bold 11px/14px Arial,sans-serif;color:#fff;'
+					+ 'background:linear-gradient(rgba(0,0,0,0),rgba(0,0,0,0.72) 35%);text-shadow:0 1px 2px #000;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;z-index:2;';
+				frame.appendChild(inf);
+				this.infoEl = inf;
+			}
 			this.frame = frame;
 			this.canvas = c;
 			this.g = c.getContext('2d');
@@ -504,7 +539,16 @@ export class RealismMinimap implements IUpdatable
 		// heading: camera forward points up
 		const cam = this.world.camera;
 		let fx = ps.fx, fz = ps.fz;
-		if (cam && cam.getWorldDirection)
+		if (ps.kind === 'vehicle')   // [A] in a vehicle the map turns with the vehicle (smoothed), not the free orbit camera
+		{
+			if (!this.wasVehicle) { this.hx = fx; this.hz = fz; }
+			const kh = Math.min(1, step * 6);
+			this.hx += (fx - this.hx) * kh; this.hz += (fz - this.hz) * kh;
+			const hl = Math.sqrt(this.hx * this.hx + this.hz * this.hz);
+			if (hl > 1e-4) { fx = this.hx / hl; fz = this.hz / hl; }
+		}
+		this.wasVehicle = ps.kind === 'vehicle';
+		if (ps.kind !== 'vehicle' && cam && cam.getWorldDirection)
 		{
 			cam.getWorldDirection(this.camDir);
 			const l = Math.sqrt(this.camDir.x * this.camDir.x + this.camDir.z * this.camDir.z);
@@ -533,7 +577,7 @@ export class RealismMinimap implements IUpdatable
 		const br = 7 * dpr;
 		const list = this.gps.blipList;
 		const sr = this.settings.shortRange;
-		let drawn = 0, clamped = 0;
+		let drawn = 0, clamped = 0, labels = 0;
 		for (let i = 0; i < list.length; i++)
 		{
 			const b = list[i];
@@ -546,6 +590,12 @@ export class RealismMinimap implements IUpdatable
 			if (spr) { g.globalAlpha = c.clamped ? 0.85 : 1; g.drawImage(spr, c.x - spr.width / 2, c.y - spr.height / 2); }
 			drawn++;
 			if (c.clamped) clamped++;
+			else if (b.showLabel && b.label && labels < 6)   // [A] named markers (clubs, police...) show their name
+			{
+				if (labels === 0) { g.font = 'bold ' + Math.round(9 * dpr) + 'px Arial, sans-serif'; g.textAlign = 'center'; g.textBaseline = 'top'; g.lineWidth = 2.5 * dpr; g.strokeStyle = 'rgba(0,0,0,0.8)'; g.fillStyle = '#ffffff'; }
+				const ly = c.y + br + 1 * dpr;
+				if (ly < H - 18 * dpr) { g.strokeText(b.label, c.x, ly); g.fillText(b.label, c.x, ly); labels++; }
+			}
 		}
 		g.globalAlpha = 1;
 		// waypoint
@@ -554,7 +604,7 @@ export class RealismMinimap implements IUpdatable
 		{
 			const dx = wp.x - p.x, dz = wp.z - p.z;
 			const c = this.clampRim(cx + (cs * dx - sn * dz) * s, cy + (sn * dx + cs * dz) * s, cx, cy, W, H, m, rr);
-			const spr = blipSprite('waypoint', this.settings.waypointColor, 9 * dpr);
+			const spr = blipSprite('waypoint', wp.color || this.settings.waypointColor, 9 * dpr);   // [Q] waypoint colour
 			if (spr) g.drawImage(spr, c.x - spr.width / 2, c.y - spr.height / 2 - (c.clamped ? 0 : 5 * dpr));
 			drawn++;
 			if (c.clamped) clamped++;
@@ -572,9 +622,40 @@ export class RealismMinimap implements IUpdatable
 		this.stats.blipsDrawn = drawn;
 		this.stats.clamped = clamped;
 		this.stats.draws++;
+		this.infoAcc += step;
+		if (this.infoEl && this.infoAcc >= 0.25) { this.infoAcc = 0; this.updateInfo(ps); }   // [A]
 		const ms = now() - t0;
 		this.stats.lastDrawMs = ms;
 		this.stats.avgDrawMs = this.stats.avgDrawMs * 0.95 + ms * 0.05;
+	}
+
+	/** [A] Street / area, compass heading and (in a vehicle) speed, a few times a second. */
+	public infoLine(ps: PlayerState): string
+	{
+		const p = ps.pos;
+		let place = '';
+		if (this.info)
+		{
+			const st = this.info.streetAt(p.x, p.z);
+			const ar = this.info.areaAt(p.x, p.z);
+			place = st ? st + ' \u00B7 ' + ar : ar;
+		}
+		let txt = headingName(ps.fx, ps.fz) + ' ' + headingDeg(ps.fx, ps.fz) + '\u00B0  ' + place;
+		if (ps.kind === 'vehicle')
+		{
+			const kmh = this.settings.speedUnit === 'kmh';
+			txt = Math.round(ps.speed * (kmh ? 3.6 : 2.23694)) + (kmh ? ' km/h  ' : ' mph  ') + txt;
+		}
+		return txt;
+	}
+
+	private updateInfo(ps: PlayerState): void
+	{
+		let txt = this.infoLine(ps);
+		// [AC] game clock in front (window.RealismTime from RealismDayNight, world.showClock)
+		const rt: any = typeof window !== 'undefined' ? (window as any).RealismTime : null;
+		if (rt && typeof rt.clockText === 'function' && rt.showClock !== false) txt = rt.clockText() + '  ' + txt;
+		if (txt !== this.infoText) { this.infoText = txt; this.infoEl.textContent = txt; }
 	}
 
 	/** Base image + detail tiles for the world rectangle (canvas transform already set to world units). */
@@ -921,7 +1002,7 @@ export class RealismMinimap implements IUpdatable
 			if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
 			const spr = blipSprite(b.icon, b.color, 8 * dpr);
 			if (spr) g.drawImage(spr, x - spr.width / 2, y - spr.height / 2);
-			if (b.label && (v.ppm >= 0.45 || !b.shortRange && v.ppm >= 0.3))
+			if (b.label && (b.showLabel || v.ppm >= 0.45 || !b.shortRange && v.ppm >= 0.3))   // [A] showLabel: always named
 			{
 				g.lineWidth = 3 * dpr; g.strokeStyle = 'rgba(0,0,0,0.75)'; g.fillStyle = '#ffffff';
 				g.strokeText(b.label, x + 11 * dpr, y);
@@ -931,7 +1012,7 @@ export class RealismMinimap implements IUpdatable
 		const wp = this.gps.waypoint;
 		if (wp)
 		{
-			const spr = blipSprite('waypoint', this.settings.waypointColor, 11 * dpr);
+			const spr = blipSprite('waypoint', wp.color || this.settings.waypointColor, 11 * dpr);   // [Q]
 			if (spr) g.drawImage(spr, toX(wp.x) - spr.width / 2, toY(wp.z) - spr.height / 2 - 6 * dpr);
 		}
 		const ps = readPlayer(this.world, this.ps);
@@ -977,5 +1058,6 @@ export function buildHud(ctx: RealismCtx, settings: HudSettings): { gps: Realism
 	(ctx.world as any).realismGPSSystem = gps;
 	const minimap = new RealismMinimap(ctx, gps, settings);
 	ctx.world.registerUpdatable(minimap);
+	try { attachMapMarkers(ctx.world, gps, ctx.data); } catch (e) { console.warn('[Realism] map markers failed', e); }   // [A]
 	return { gps: gps, minimap: minimap };
 }

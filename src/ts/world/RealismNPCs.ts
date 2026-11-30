@@ -44,6 +44,7 @@
  */
 
 import * as THREE from 'three';
+import { skinnedRestBounds } from '../characters/RealismSkinMeasure';   // [v47]
 import * as CANNON from 'cannon';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader';
 import { SkeletonUtils } from 'three/examples/jsm/utils/SkeletonUtils';
@@ -52,6 +53,9 @@ import { RealismCtx, chunkKey, RENDER_CHUNK, addMesh } from './RealismContext';
 import { AccumSet } from './RealismGeometry';
 import { Road, Building, Intersection } from './RealismMapData';
 import { NPCVehicles, NPCHome } from './RealismNPCVehicles';
+import { relaxIdleClip } from './RealismIdleAnim'; // [L]
+import { sitLegClip, sitLegPose } from './RealismSitPose'; // [V]
+import { NPCWalls } from './RealismNPCWalls'; // [V]
 
 // Realism fix: three.js r113's InterleavedBufferAttribute has no .clone() method.
 // The male.glb / female.glb / female-athlete.glb models use interleaved buffers
@@ -466,6 +470,8 @@ interface Agent
         lane: number;
         laneBoost: number;
         blocked: number;
+        wallT?: number;                  // [V] seconds spent pressed against a wall (re-path trigger)
+        repathT?: number;                // [V] re-path cooldown
         waiting: boolean;
         flee: number;
         pendingFlee: number;
@@ -507,6 +513,7 @@ export interface NPCBody
         modelFitY: number;
         modelSeatedScale: number;
         modelSeatedY: number;
+        modelSeatedHip: number;          // [V] hips joint height above the model's lowest point (model units); 0 = boxman / old path
         wWalk: number; wRun: number; wSit: number;
         agent: Agent;
         geom: THREE.BufferGeometry;      // own copy (clothes colours)
@@ -572,6 +579,13 @@ export class RealismNPCs implements IUpdatable
         private matAcc = 0;
         private frameNo = 0;
         private playerPos = new THREE.Vector3();
+        /** [V] building footprints for pedestrian wall collision (built in build()). */
+        public walls: NPCWalls = null;
+        /** [V] wall-collision cost: ms spent this frame / worst / average, people tested this frame. */
+        public wallStats = { tested: 0, pushes: 0, repaths: 0 };
+        public wallCollideR = 60;
+        /** [V] tests / debugging: collide every walking person, not only the drawn ones near the player. */
+        public wallsForAll = false;
         private havePlayer = false;
         private playerOnFoot = false;
         private gltf: any = null;
@@ -609,6 +623,7 @@ export class RealismNPCs implements IUpdatable
                 const t0 = now();
                 const ctx = this.ctx, data = ctx.data;
                 const fp = new Footprints(data.buildings);
+                this.walls = new NPCWalls(data.buildings as any);
                 const g = new WalkGraph();
                 this.graph = g;
 
@@ -1324,6 +1339,59 @@ export class RealismNPCs implements IUpdatable
                 if (a.prog >= leg.total) { a.prog = leg.total; this.locate(a); this.arrive(a); return; }
                 if (a.prog <= 0) { a.prog = 0; this.locate(a); if (a.dir < 0) { a.dir = 1; a.flee = 0; this.goHomeFromHere(a); } return; }
                 this.locate(a);
+                if (a.vis || this.wallsForAll) this.collideWalls(a, dt);
+        }
+
+        /**
+         * [V] Keeps a drawn pedestrian out of buildings: the walk line (graph edge + lane offset, a straight flee, the
+         * first metres from where they stood) can clip a corner or run through a wall. The person's circle is pushed
+         * out along the wall (slides), and when the line really goes through a building (deep or long contact) the
+         * leg is re-planned on the walk graph from a node they can see. Door segments ignore the building of the door
+         * they walk through. Only people with a body within wallCollideR of the player; no allocation.
+         */
+        private collideWalls(a: Agent, dt: number): void
+        {
+                const W = this.walls, leg = a.leg;
+                if (!W || !leg) return;
+                const dx = a.x - this.playerPos.x, dz = a.z - this.playerPos.z;
+                if (this.havePlayer && !this.wallsForAll && dx * dx + dz * dz > this.wallCollideR * this.wallCollideR) return;
+                this.wallStats.tested++;
+                let skipA = -1, skipB = -1;
+                if (leg.segJ[Math.min(a.seg, leg.segJ.length - 1)] === -2)
+                {
+                        if (leg.startDest >= 0) { const d = this.dests[leg.startDest]; if (d.kind !== 3) skipA = d.b; }
+                        if (leg.endDest >= 0) { const d = this.dests[leg.endDest]; if (d.kind !== 3) skipB = d.b; }
+                }
+                if (a.repathT > 0) a.repathT -= dt;
+                if (!W.push(a.x, a.z, 0.3 * a.scale * this.playerScale, skipA, skipB)) { a.wallT = 0; return; }
+                this.wallStats.pushes++;
+                a.x = W.ox; a.z = W.oz;
+                a.wallT = (a.wallT || 0) + dt;
+                if ((W.depth > 0.6 || a.wallT > 1.2) && !(a.repathT > 0)) this.repathAround(a);
+        }
+
+        /** [V] New leg from here (a graph node in sight) to where this leg was going. */
+        private repathAround(a: Agent): void
+        {
+                const leg = a.leg, g = this.graph, W = this.walls;
+                a.repathT = 2; a.wallT = 0;
+                if (!leg || !g) return;
+                let to = -1;
+                if (leg.endDest >= 0 && this.dests[leg.endDest].node >= 0) to = this.dests[leg.endDest].node;
+                else
+                {
+                        const n = leg.cum.length - 1, P = leg.pts;
+                        const ex = a.dir > 0 ? P[n * 3] : P[0], ez = a.dir > 0 ? P[n * 3 + 2] : P[2];
+                        to = this.nearestNode(ex, ez);
+                }
+                const cand = g.near(a.x, a.z, 40, 10);
+                let from = -1;
+                for (let k = 0; k < cand.length; k++) if (W.clear(a.x, a.z, g.x[cand[k]], g.z[cand[k]], 0.2)) { from = cand[k]; break; }
+                if (from < 0 || to < 0) return;
+                const flee = a.flee;
+                a.req = { from: from, to: to, startDest: -1, endDest: a.dir > 0 ? leg.endDest : -1, mid: false };
+                if (this.makeLeg(a)) { this.wallStats.repaths++; if (flee > 0) a.flee = flee; }
+                else a.leg = leg;
         }
 
         /** Back after being knocked down / shot: home, or a sidewalk away from the player. */
@@ -1417,10 +1485,14 @@ export class RealismNPCs implements IUpdatable
                 };
                 if (seated)
                 {
-                        addRotation('LeftUpLeg', 0.9);
-                        addRotation('RightUpLeg', 0.9);
-                        addRotation('LeftLeg', -1.35);
-                        addRotation('RightLeg', -1.35);
+                        // [V] the old fixed +0.9 / -1.35 rad (local X) bent the Mixamo legs backwards through the bench
+                        // (their leg bones carry a ~180 deg X in bind, and male / female rests differ). The pose now comes
+                        // from world directions on this rig's own bind: thighs forward, shins down, feet flat.
+                        if (sitLegPose(scene)) return sitLegClip(scene, name);
+                        addRotation('LeftUpLeg', -1.6);
+                        addRotation('RightUpLeg', -1.6);
+                        addRotation('LeftLeg', 1.5);
+                        addRotation('RightLeg', 1.5);
                 }
                 else
                 {
@@ -1462,20 +1534,36 @@ export class RealismNPCs implements IUpdatable
                         const walk = find('walk') || find('run');
                         const run = find('run') || walk;
                         if (!walk || !run) continue;
+                        // [v47] same sanity check as Character.setModelFit: a wrong unit scale is refitted
+                        {
+                                const H = Number(modelSettings.height) > 0 ? Number(modelSettings.height) : 1.7;
+                                const base = H / height;
+                                let sc = Number(modelSettings.scale) > 0 ? Number(modelSettings.scale) : 1;
+                                const sr = skinnedRestBounds(gltf.scene);
+                                if (sr && !(sr.height * base * sc > 0.9 && sr.height * base * sc < 2.8))
+                                {
+                                        console.warn('[Realism] NPC model ' + entry.key + ' would stand ' + (sr.height * base * sc).toFixed(2) + ' m at scale ' + sc + '; refitted to ' + H + ' m');
+                                        sc = H / (sr.height * base);
+                                }
+                                (entry as any).__fitScale = sc;
+                        }
                         this.modelVariants.push({
                                 key: entry.key,
                                 gltf,
                                 baseScale: Number(modelSettings.height) > 0 ? Number(modelSettings.height) / height : 1.7 / height,
                                 minY: bounds.min.y,
-                                scale: Number(modelSettings.scale) > 0 ? Number(modelSettings.scale) : 1,
+                                scale: (entry as any).__fitScale,
                                 y: Number.isFinite(Number(modelSettings.y)) ? Number(modelSettings.y) : 0,
-                                seatedScale: Number(modelSettings.seatedScale) > 0 ? Number(modelSettings.seatedScale) : 0.72,
+                                // [V] seated people keep their size now that the legs fold properly (seatedScale was a
+                                // 0.72 shrink that hid legs sticking through the bench); seatedHip places the hips on the seat.
+                                seatedScale: sitLegPose(gltf.scene) ? 1 : (Number(modelSettings.seatedScale) > 0 ? Number(modelSettings.seatedScale) : 0.72),
+                                seatedHip: this.hipAboveMin(gltf.scene, bounds.min.y),
                                 seatedY: Number.isFinite(Number(modelSettings.seatedY)) ? Number(modelSettings.seatedY) : 0,
                                 material,
                                 clips: {
                                         walk,
                                         run,
-                                        idle: this.createPoseClip(gltf.scene, 'npc_idle_' + i, false),
+                                        idle: relaxIdleClip(this.createPoseClip(gltf.scene, 'npc_idle_' + i, false), gltf.scene), // [L] arms down, not the bind A-pose
                                         sit: this.createPoseClip(gltf.scene, 'npc_sit_' + i, true),
                                 },
                         });
@@ -1523,7 +1611,7 @@ export class RealismNPCs implements IUpdatable
                 const legs: THREE.Object3D[] = [];
                 let walk: THREE.AnimationAction = null, idle: THREE.AnimationAction = null, run: THREE.AnimationAction = null, sit: THREE.AnimationAction = null;
                 let modelBaseScale = 1, modelBaseMinY = 0, modelFitScale = 1, modelFitY = 0;
-                let modelSeatedScale = 1, modelSeatedY = 0;
+                let modelSeatedScale = 1, modelSeatedY = 0, modelSeatedHip = 0;
                 const variant = variantIndex >= 0 ? this.modelVariants[variantIndex] : null;
                 if (variant)
                 {
@@ -1534,6 +1622,7 @@ export class RealismNPCs implements IUpdatable
                         modelFitY = variant.y;
                         modelSeatedScale = variant.seatedScale;
                         modelSeatedY = variant.seatedY;
+                        modelSeatedHip = variant.seatedHip || 0;
                         model.traverse((node: any) =>
                         {
                                 if (!node.isMesh) return;
@@ -1588,7 +1677,7 @@ export class RealismNPCs implements IUpdatable
                 root.visible = false;
                 this.ctx.world.graphicsWorld.add(root);
                 const b: NPCBody = { root: root, tilt: tilt, visual: visual, model: model, mixer: mixer, walk: walk, idle: idle, run: run, sit: sit,
-                        variantIndex, modelBaseScale, modelBaseMinY, modelFitScale, modelFitY, modelSeatedScale, modelSeatedY,
+                        variantIndex, modelBaseScale, modelBaseMinY, modelFitScale, modelFitY, modelSeatedScale, modelSeatedY, modelSeatedHip,
                         wWalk: 1, wRun: 0, wSit: 0, agent: null,
                         geom: geom, legs: legs, deadT: 0, fallAxis: 0, animAcc: 0, frame: 0, body: null, alive: false };
                 this.bodies.push(b);
@@ -1659,8 +1748,28 @@ export class RealismNPCs implements IUpdatable
                 const seatScale = 1 + (b.modelSeatedScale - 1) * b.wSit;
                 const fittedScale = agentScale * playerScale * b.modelBaseScale * b.modelFitScale * seatScale;
                 b.visual.scale.set(fittedScale, fittedScale, fittedScale);
-                const yOffset = b.modelFitY + (b.modelSeatedY - b.modelFitY) * b.wSit;
+                let seatedY = b.modelSeatedY;
+                let seatedZ = 0;
+                if (b.modelSeatedHip > 0)
+                {
+                        // [V] hips joint ~0.09 m above the seat top; the agent root is at seat - SIT_HIP_Y*s + 0.02 (takeSeat)
+                        const s = agentScale * playerScale;
+                        seatedY += (SIT_HIP_Y + 0.07) * s - b.modelSeatedHip * fittedScale;
+                        seatedZ = -0.08 * s;             // hips toward the back of the seat, knees over the front edge
+                }
+                const yOffset = b.modelFitY + (seatedY - b.modelFitY) * b.wSit;
                 b.visual.position.y = -b.modelBaseMinY * fittedScale + yOffset;
+                b.visual.position.z = seatedZ * b.wSit;
+        }
+
+        /** [V] height of the hips (thigh joints) above the model's lowest point in bind, in model units (0 = unknown). */
+        private hipAboveMin(scene: THREE.Object3D, minY: number): number
+        {
+                const p = sitLegPose(scene);
+                if (!p || !p.bones[0]) return 0;
+                scene.updateMatrixWorld(true);
+                const v = new THREE.Vector3().setFromMatrixPosition(p.bones[0].matrixWorld);
+                return Math.max(0, v.y - minY);
         }
 
         private assignBody(a: Agent): void
@@ -1728,6 +1837,7 @@ export class RealismNPCs implements IUpdatable
                 }
                 if (dt <= 0) return;
 
+                this.wallStats.tested = 0;
                 for (let i = 0; i < this.agents.length; i++) this.stepAgent(this.agents[i], dt);
                 if (this.extras.length)
                 {
@@ -1888,6 +1998,7 @@ export class RealismNPCs implements IUpdatable
                         if (!a) continue;
                         visible++;
                         b.frame++;
+                        if (this.statusOwns(b, a, dt)) continue;   // [B] tased / knocked down / ragdolled: RealismRagdoll.ts poses it
                         if (!b.alive)
                         {
                                 // lying on the ground
@@ -1987,6 +2098,21 @@ export class RealismNPCs implements IUpdatable
                 this.stats.visible = visible;
                 this.stats.colliders = colliders;
         }
+
+        // [B] begin: bodies posed by world.realismStatus (RealismRagdoll.ts) are not moved or animated here
+        private statusOwns(b: NPCBody, a: Agent, dt: number): boolean
+        {
+                const rs = (this.ctx.world as any).realismStatus;
+                if (!rs || typeof rs.owns !== 'function' || !rs.owns(b)) return false;
+                if (b.body) { this.ctx.world.physicsWorld.remove(b.body); this.poolCollider(b.body); b.body = null; }
+                if (!b.alive)
+                {
+                        b.deadT += dt;
+                        if (b.deadT > 22) { a.state = S_DEAD; a.timer = 60 + Math.random() * 60; this.releaseBody(a); }
+                }
+                return true;
+        }
+        // [B] end
 
         private newCollider(): CANNON.Body
         {
@@ -2119,6 +2245,8 @@ export class RealismNPCs implements IUpdatable
                         a.timer = 1e9;      // the body releases the agent when it is cleared away
                         a.leg = null;
                         if (b.body) { this.ctx.world.physicsWorld.remove(b.body); this.poolCollider(b.body); b.body = null; }
+                        // [B] bone ragdoll instead of the stiff tip-over (falls back to it when there is no rig)
+                        try { const rs = (this.ctx.world as any).realismStatus; if (rs && rs.ragdoll) rs.ragdoll(b, { x: fx * 3, y: 0.6, z: fz * 3 }); } catch (e) { /* tip-over */ }
                 }
                 else this.scare(a, p.x, p.z, 9);
                 this.panic(p, 30);
@@ -2224,6 +2352,8 @@ export class RealismNPCs implements IUpdatable
         public addFleeing(x: number, y: number, z: number, fromX: number, fromZ: number): any
         {
                 if (!this.graph || !this.settings.enabled) return null;
+                // [V] never appear inside a building (a car-jacked driver next to a wall)
+                if (this.walls) for (let k = 0; k < 3 && this.walls.push(x, z, 0.35); k++) { x = this.walls.ox; z = this.walls.oz; }
                 const look = Math.floor(Math.random() * 100000);
                 const a: Agent = {
                         id: this.nextId++, role: R_TEMP, home: -1, seat: 0, state: S_WALK, timer: 0, leg: null, prog: 0, seg: 0, dir: 1,

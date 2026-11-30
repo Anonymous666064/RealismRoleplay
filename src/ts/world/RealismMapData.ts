@@ -19,6 +19,8 @@
  *   SW  Pacific Coast Highway ..... beach / Verano Pier ..... ocean    SE
  */
 
+import { findRoadJunctions, reconcileRoadHeights, flattenUnderPads, RoadNet, ROAD_LIFT, TERRAIN_GAP, ROAD_SHOULDER } from './RealismRoadNet';   // [I] junction cuts, shared junction heights, deck
+
 export const WORLD_SIZE = 2048;
 export const HALF = WORLD_SIZE / 2;
 export const GRID_RES = 512;                 // terrain cells per side
@@ -122,6 +124,7 @@ export interface MapData
 	heightAt: (x: number, z: number) => number;
 	roadClearance: (x: number, z: number) => number;
 	stats: { [key: string]: number };
+	roadNet?: RoadNet;       // [I] junctions, pad outlines and ribbon cuts (RealismRoadNet.ts)
 }
 
 // ---------------------------------------------------------------------------
@@ -228,6 +231,38 @@ export function coastDistance(x: number, z: number): number
 // ---------------------------------------------------------------------------
 // Generator
 // ---------------------------------------------------------------------------
+
+// [A] Lots reserved for fixed landmarks (the permanent nightclubs, RealismClubSites.ts). The
+// generator never puts an ordinary building on one, so those lots stay free on every seed.
+// The default county (seed 1337) has nothing there anyway, so its layout does not change.
+export interface ReservedLot { x: number; z: number; w: number; d: number; rot: number; tag: string; }
+export const RESERVED_LOTS: ReservedLot[] = [];
+export function reserveLot(l: ReservedLot): void
+{
+	for (let i = 0; i < RESERVED_LOTS.length; i++) if (RESERVED_LOTS[i].tag === l.tag) { RESERVED_LOTS[i] = l; return; }
+	RESERVED_LOTS.push(l);
+}
+function hitsReservedLot(cx: number, cz: number, w: number, d: number, rot: number): boolean
+{
+	for (let i = 0; i < RESERVED_LOTS.length; i++)
+	{
+		const L = RESERVED_LOTS[i];
+		if (Math.abs(L.x - cx) > 80 || Math.abs(L.z - cz) > 80) continue;
+		const ca = Math.cos(L.rot), sa = Math.sin(L.rot), cb = Math.cos(rot), sb = Math.sin(rot);
+		const ax = [[ca, -sa], [sa, ca], [cb, -sb], [sb, cb]];
+		const dx = cx - L.x, dz = cz - L.z;
+		let sep = false;
+		for (let k = 0; k < 4 && !sep; k++)
+		{
+			const n = ax[k];
+			const ra = (L.w / 2 + 1) * Math.abs(ca * n[0] - sa * n[1]) + (L.d / 2 + 1) * Math.abs(sa * n[0] + ca * n[1]);
+			const rb = (w / 2) * Math.abs(cb * n[0] - sb * n[1]) + (d / 2) * Math.abs(sb * n[0] + cb * n[1]);
+			if (Math.abs(dx * n[0] + dz * n[1]) > ra + rb) sep = true;
+		}
+		if (!sep) return true;
+	}
+	return false;
+}
 
 export function generateRealismMap(seed: number = 1337): MapData
 {
@@ -462,6 +497,7 @@ export function generateRealismMap(seed: number = 1337): MapData
 	addRoad('Apron', 'apron', 60, [[-780, -500], [-450, -500]], false);
 	addRoad('Hangar Apron', 'apron', 30, [[-910, -545], [-790, -545]], false);
 	addRoad('Terminal Drive', 'avenue', 12, [[-700, -428], [-480, -428]], false);
+	const roadNet = findRoadJunctions(roads);   // [I] junctions + ribbon cuts on the plan, before heights
 
 	// --- Road elevations ---------------------------------------------------
 	for (let r = 0; r < roads.length; r++)
@@ -509,6 +545,7 @@ export function generateRealismMap(seed: number = 1337): MapData
 		}
 		for (let i = 0; i < road.pts.length; i++) road.pts[i].y = Math.max(1.4, cur[i]);
 	}
+	reconcileRoadHeights(roads, roadNet, GRADE);   // [I] one height per junction, flat to the cuts, smooth ramps
 
 	// --- Road spatial hash ---------------------------------------------------
 	const HASH = 32;
@@ -522,7 +559,7 @@ export function generateRealismMap(seed: number = 1337): MapData
 	for (let r = 0; r < roads.length; r++)
 	{
 		const road = roads[r];
-		const margin = road.width / 2 + 1.5 + MAX_BLEND;
+		const margin = road.width / 2 + ROAD_SHOULDER + MAX_BLEND;
 		for (let i = 0; i < road.pts.length - 1; i++)
 		{
 			const a = road.pts[i], b = road.pts[i + 1];
@@ -562,8 +599,8 @@ export function generateRealismMap(seed: number = 1337): MapData
 			if (clr < q.clearance) { q.clearance = clr; q.road = segRoad[id]; }
 			if (wantBlend)
 			{
-				const ry = lerp(a.y, b.y, t);
-				const edge = hw + 1.5;
+				const ry = lerp(a.y, b.y, t) + ROAD_LIFT - TERRAIN_GAP;   // [I] terrain sits just under the deck
+				const edge = hw + ROAD_SHOULDER;   // [I] flat verge: no lip at the deck edge
 				const blend = clamp(Math.max(road.kind === 'highway' ? 22 : 12, Math.abs(ry - h1) * 1.7), 6, MAX_BLEND);
 				const w = d <= edge ? 1 : 1 - smoothstep(edge, edge + blend, d);
 				if (w > bestW + 1e-4 || (w > 0 && Math.abs(w - bestW) <= 1e-4 && d < bestD))
@@ -594,6 +631,7 @@ export function generateRealismMap(seed: number = 1337): MapData
 			heights[gz * VERTS + gx] = queryRoads(x, z, true, h1);
 		}
 	}
+	flattenUnderPads(heights, roadNet, VERTS, CELL, HALF);   // [I] no terrain through junction pads
 
 	function heightAt(x: number, z: number): number
 	{
@@ -703,6 +741,7 @@ export function generateRealismMap(seed: number = 1337): MapData
 		if (o.sub) b.sub = o.sub;
 		if (o.custom) { b.custom = o.custom; b.role = o.role; }
 		if (o.floors) b.floors = o.floors;
+		if (!o.custom && RESERVED_LOTS.length && hitsReservedLot(cx, cz, w, d, rot)) return b;   // [A] reserved lot: not placed
 		const id = buildings.length;
 		b.id = id;
 		buildings.push(b);
@@ -1480,8 +1519,9 @@ export function generateRealismMap(seed: number = 1337): MapData
 		{
 			if (wgt[v] <= 0 || locked[v]) continue;
 			const x = -HALF + (v % VERTS) * CELL, z = -HALF + Math.floor(v / VERTS) * CELL;
-			if (roadClearance(x, z) < 0.8) continue;      // never move the ground the roads sit on
-			heights[v] = lerp(oldH[v], tgt[v], wgt[v]);
+			const rc = roadClearance(x, z);   // [I] never move the ground the roads sit on, keep their verge, fade over one cell beyond it
+			if (rc < ROAD_SHOULDER + 0.5) continue;
+			heights[v] = lerp(oldH[v], tgt[v], wgt[v] * smoothstep(ROAD_SHOULDER + 0.5, ROAD_SHOULDER + CELL + 1.5, rc));
 		}
 		for (let i = 0; i < levelled.length; i++)
 		{
@@ -1986,5 +2026,6 @@ export function generateRealismMap(seed: number = 1337): MapData
 		scenarios: scenarios, landmarks: landmarks, lake: LAKE,
 		respawn: { x: r0.x, y: r0.y + 1, z: r0.z },
 		heightAt: heightAt, roadClearance: roadClearance, stats: stats,
+		roadNet: roadNet,   // [I]
 	};
 }

@@ -47,6 +47,7 @@ import { cheapMaterial } from './RealismAssets';
 import { ownGeometry } from './RealismInstanceGeom';
 import { InstancedCarLights, measureLamps, carLightSettings, isNightNow, blinkOn, packBits, LampLayout } from './RealismCarLights';
 import { loadSharedModel, playerScaleOf } from './RealismNPCs';
+import { ROAD_LIFT as DECK_LIFT } from './RealismRoadNet';   // [I]
 
 // ---------------------------------------------------------------------------
 // settings
@@ -178,6 +179,7 @@ interface TCar
 	sig: number;              // -1 left, 1 right, 0 off
 	pullOverS: number;
 	pullOverOffset: number;
+	custom: string;           // [V] realism-vehicles.js id drawn instead of the stock body (null = stock)
 }
 
 interface Jacked { car: Car; rgb: number[]; claimed: boolean; t: number; pending?: boolean; }
@@ -454,7 +456,7 @@ export class RealismTraffic
 	private sampleRoad(road: Road, s0: number, s1: number, lat: number, reverse: boolean): number[][]
 	{
 		const P = road.pts, data = this.ctx.data;
-		const lift = road.kind === 'avenue' || road.kind === 'highway' ? 0.1 : 0.08;
+		const lift = DECK_LIFT;   // [I] same deck height as RealismRoadBuild
 		const stations: number[] = [s0];
 		for (let k = 0; k < P.length; k++) if (P[k].s > s0 + 0.5 && P[k].s < s1 - 0.5) stations.push(P[k].s);
 		stations.push(s1);
@@ -486,7 +488,7 @@ export class RealismTraffic
 			const rx = -tz, rz = tx;                     // driver's right
 			const cx = a.x + (b.x - a.x) * t, cz = a.z + (b.z - a.z) * t, cy = a.y + (b.y - a.y) * t;
 			const x = cx + rx * lat, z = cz + rz * lat;
-			const y = Math.max(cy, data.heightAt(x, z)) + lift;
+			const y = cy + lift;   // [I] on the deck (terrain is held below it)
 			out.push([x, y, z]);
 		}
 		if (reverse) out.reverse();
@@ -566,7 +568,7 @@ export class RealismTraffic
 			const x = u * u * u * p0x + 3 * u * u * t * c1x + 3 * u * t * t * c2x + t * t * t * p3x;
 			const z = u * u * u * p0z + 3 * u * u * t * c1z + 3 * u * t * t * c2z + t * t * t * p3z;
 			const yl = p0y + (p3y - p0y) * t;
-			const y = i === 0 ? p0y : (i === N ? p3y : Math.max(yl, data.heightAt(x, z) + 0.08));
+			const y = i === 0 ? p0y : (i === N ? p3y : yl);   // [I] junction pads are flat at the arms' height
 			pts.push([x, y, z]);
 		}
 		let limit: number;
@@ -1088,7 +1090,10 @@ export class RealismTraffic
 			mode: M_DRIVE, modeT: 0, panicT: 0, stopDone: -1, go: -1, stopT: 0, waitT: 0, honkT: 0, driver: true,
 			x: 0, y: 0, z: 0, yaw: 0, pitch: 0, hx: 0, hz: 1, quat: new THREE.Quaternion(), pos: new THREE.Vector3(), body: null, blockedByPlayer: false,
 			prevV: L.limit * 0.6, brakeT: 0, sig: 0, pullOverS: -1, pullOverOffset: 0,
+			custom: null,
 		};
+		const cv: any = (this.ctx.world as any).realismVehicles;
+		if (cv && typeof cv.pickTraffic === 'function') car.custom = cv.pickTraffic();   // capped by maxCustomTraffic
 		car.next = this.pickNext(lane);
 		this.pose(car, 0);
 		this.cars.push(car);
@@ -1101,6 +1106,7 @@ export class RealismTraffic
 	{
 		const car = this.cars[i];
 		if (car.body) this.freeBody(car);
+		if (car.custom) { const cv: any = (this.ctx.world as any).realismVehicles; if (cv) cv.releaseTraffic(car.custom); car.custom = null; }
 		this.cars.splice(i, 1);
 		this.stats.released++;
 		this.stats.cars = this.cars.length;
@@ -1185,10 +1191,21 @@ export class RealismTraffic
 		let wheels = 0, drivers = 0, lit = 0, anyLit = false;
 		const cap = this.bodyMeshes[0].instanceMatrix.count;
 		const night = this.night, blink = blinkOn(this.clock);
+		const cv: any = (this.ctx.world as any).realismVehicles;
+		if (cv) cv.begin('traffic');
+		let custom = 0;
 		for (let i = 0; i < this.cars.length; i++)
 		{
 			const car = this.cars[i];
 			const c = car.color;
+			if (car.custom && cv)
+			{
+				// [V] custom body (instanced, LOD by distance); falls back to the stock look until it is loaded
+				const f = cv.fleet('traffic', car.custom, Math.max(1, cv.settings.maxCustomTraffic));
+				this.tmpM.compose(car.pos, car.quat, this.one);
+				const dx = car.x - this.playerPos.x, dz = car.z - this.playerPos.z;
+				if (f && f.add(this.tmpM, dx * dx + dz * dz)) { custom++; this.carExtras(car, night, blink, lit, drivers); lit = this.extrasLit; drivers = this.extrasDrivers; anyLit = anyLit || this.extrasAny; continue; }
+			}
 			if (counts[c] >= cap) continue;
 			this.tmpM.compose(car.pos, car.quat, this.one);
 			this.bodyMeshes[c].setMatrixAt(counts[c]++, this.tmpM);
@@ -1223,8 +1240,34 @@ export class RealismTraffic
 		this.driverMesh.count = drivers; this.driverMesh.visible = drivers > 0;
 		if (drivers) { this.driverMesh.instanceMatrix.needsUpdate = true; calls++; }
 		if (this.lights) calls += this.lights.commit(lit, night, anyLit);
+		if (cv) { calls += cv.commit('traffic'); drawn += custom; }
+		(this.stats as any).custom = custom;
 		this.stats.drawn = drawn;
 		this.stats.drawCalls = calls;
+	}
+
+	private extrasLit = 0; private extrasDrivers = 0; private extrasAny = false;
+
+	/** Lights + driver silhouette for a car whose body is drawn elsewhere (tmpM = its matrix). */
+	private carExtras(car: TCar, night: boolean, blink: boolean, lit: number, drivers: number): void
+	{
+		this.extrasAny = false;
+		if (this.lights)
+		{
+			const hazard = car.mode !== M_DRIVE;
+			const head = night && car.mode !== M_ABANDONED ? 1 : 0;
+			const brake = car.brakeT > 0;
+			const left = (hazard || car.sig < 0) && blink, right = (hazard || car.sig > 0) && blink;
+			this.lights.set(lit++, this.tmpM, head, brake ? 1 : (head ? 0.35 : 0), packBits(false, left, right));
+			if (head || brake || left || right) this.extrasAny = true;
+		}
+		if (car.driver && this.settings.drivers)
+		{
+			this.driverMat.makeTranslation(this.driverOff.x, 0, this.driverOff.z);
+			this.driverMat.premultiply(this.tmpM);
+			this.driverMesh.setMatrixAt(drivers++, this.driverMat);
+		}
+		this.extrasLit = lit; this.extrasDrivers = drivers;
 	}
 
 	private colliders(dt: number): void
@@ -1365,6 +1408,25 @@ export class RealismTraffic
 		return true;
 	}
 
+	/**
+	 * [AE] A traffic car wrecked by gunfire / a crash / a blast (RealismVehicleFire.ts): the driver bails out,
+	 * the car becomes a real Sketchbook Car left standing where it was (it can smoke, burn and explode).
+	 * It is tidied up like a carjacked car the player never used (removed once far away). Returns it.
+	 */
+	public realize(tc: any): Car
+	{
+		const i = this.cars.indexOf(tc);
+		if (i < 0) return null;
+		const rgb = PALETTE[tc.color].rgb.slice(0);
+		const real = this.makeRealCar(tc, rgb);
+		if (!real) return null;
+		const npcs: any = (this.ctx.world as any).realismNPCs;
+		if (tc.driver) this.ejectDriver(tc, tc.x - tc.hx * 5, tc.z - tc.hz * 5, npcs);
+		this.release(i);
+		this.jacked.push({ car: real, rgb: rgb, claimed: false, t: 0 });
+		return real;
+	}
+
 	private makeRealCar(tc: TCar, rgb: number[]): Car
 	{
 		if (!this.gltf) return null;
@@ -1397,6 +1459,7 @@ export class RealismTraffic
 		car.spawnPoint = marker;
 		this.ctx.world.add(car);
 		(car as any).realismTrafficCar = true;
+		if (tc.custom) { const cv: any = (this.ctx.world as any).realismVehicles; if (cv) cv.dress(car, tc.custom); }   // [V] same Car, custom body
 		return car;
 	}
 

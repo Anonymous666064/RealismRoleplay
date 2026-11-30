@@ -146,6 +146,7 @@ export class RealismPhone
 		if (this.app === 'map') this.drawMap();
 		else if (this.app === 'clock') this.renderClock();
 		else if (EXT_APPS[this.app] && this.apps) this.apps.tick(this.app, ++this.appTicks);
+		else if ((this as any).extApps && (this as any).extApps[this.app]) (this as any).extApps[this.app].tick(++this.appTicks);   // [C] civilian apps (RealismCivilCommon.registerPhoneApp)
 	}
 
 	// ------------------------------------------------------------------ DOM
@@ -244,6 +245,7 @@ export class RealismPhone
 			if (this.apps) this.apps.open(id);
 			else if (id === 'garage') this.renderGarage();
 		}
+		if ((this as any).extApps && (this as any).extApps[id]) { this.appTicks = 0; (this as any).extApps[id].open(); }   // [C] civilian apps
 	}
 
 	/** Shows a pin on the map (Garage / Bank 'Locate') and opens the Map app; the GPS routes there. */

@@ -45,6 +45,7 @@ import { RealismCtx, addMesh, instMat } from './RealismContext';
 import { AccumSet, GeoAccum, Frame, box, cyl, wallPieces, Opening } from './RealismGeometry';
 import { signTexture, canvasTexture } from './RealismMaterials';
 import { IUpdatable } from '../interfaces/IUpdatable';
+import { frameAnchor } from './RealismSeating';   // [M] lobby seating anchors
 
 // ---------------------------------------------------------------------------
 // Dimensions (metres)
@@ -69,6 +70,9 @@ const MAXF = 4;           // guest floors drawn / collided at once per hotel
 const WIN_W = 1.8, WIN_V0 = 0.8, WIN_V1 = 2.6;
 
 const Z4 = [[0, 0], [0, 0], [0, 0], [0, 0]];
+
+/** Shared shell dimensions (also used by RealismClubBuilding.ts so clubs match the hotel structure). */
+export const HOTEL_DIMS = { LOBBY_H: LOBBY_H, FLOOR_H: FLOOR_H, SLAB: SLAB, T: T, HH: HH, HT: HT, SW: SW, LANE: LANE, CWALL: CWALL, LAND: LAND, RUN: RUN, PARAPET: PARAPET, DOOR_H: DOOR_H };
 
 // ---------------------------------------------------------------------------
 // Hotel list + palettes
@@ -177,7 +181,7 @@ function pickLot(data: MapData, near: number[], taken: Building[], maxDist: numb
 	return best;
 }
 
-function inBuilding(data: MapData, x: number, z: number, margin: number): boolean
+export function inBuilding(data: MapData, x: number, z: number, margin: number): boolean
 {
 	const bs = data.buildings;
 	for (let i = 0; i < bs.length; i++)
@@ -281,7 +285,7 @@ function claimAirportLot(data: MapData, taken: Building[]): Building
 }
 
 /** Removes trees, lamps and props standing on a newly claimed lot. */
-function clearLot(data: MapData, b: Building, m: number): void
+export function clearLot(data: MapData, b: Building, m: number): void
 {
 	const c = Math.cos(b.rot), s = Math.sin(b.rot);
 	const inside = (x: number, z: number) =>
@@ -870,6 +874,7 @@ export class HotelBuilder
 			box(A('shiny'), df, k * L / 4 - 0.25, 0.8, -0.62, k * L / 4 + 0.25, 1.12, -0.6, DARK);
 			box(A('plain'), df, k * L / 4 - 0.03, 0.76, -0.6, k * L / 4 + 0.03, 0.8, -0.56, DARK);
 			this.chair(A, df.sub(k * L / 4, 0, -1.05, 0), DARK);
+			frameAnchor(this.ctx, df, 'chair', k * L / 4, -1.05, 0, { top: 0.48 }, -1, 'hotelLobby');   // [M] faces the desk (+z)
 		}
 		cyl(A('shiny'), df, 0.4, 1.06, 0.4, 0.06, 0.06, 0.01, 8, [0.85, 0.7, 0.3]);
 		this.pbox(df, 0, 0.55, 0, L / 2 + 0.05, 0.55, 0.6);
@@ -884,6 +889,7 @@ export class HotelBuilder
 			this.rug(A, lf, gx, gz, 3.4, 4.2, mul(P.sofa, 0.7));
 			this.sofa(A, lf.sub(gx, 0, gz - 1.45, 0), P.sofa, true);
 			this.sofa(A, lf.sub(gx, 0, gz + 1.45, Math.PI), P.sofa, true);
+			for (let q = 0; q < 2; q++) frameAnchor(this.ctx, lf, 'sofa', gx, gz + (q ? 1.45 : -1.45), q ? Math.PI : 0, { w: 2.1, d: 0.9, top: 0.52, z: 0.08 }, -1, 'hotelLobby');   // [M]
 			this.coffeeTable(A, lf.sub(gx, 0, gz, 0), P.wood);
 			this.plant(A, lf, ix1 - 0.6, iz1 - 0.7);
 		}
@@ -893,6 +899,7 @@ export class HotelBuilder
 		{
 			this.armchair(A, lf.sub(ax - 0.7, 0, iz1 - 1.6, Math.PI * 0.85), P.sofa, true);
 			this.armchair(A, lf.sub(ax + 0.7, 0, iz1 - 1.6, -Math.PI * 0.85), P.sofa, true);
+			for (let q = -1; q <= 1; q += 2) frameAnchor(this.ctx, lf, 'armchair', ax + q * 0.7, iz1 - 1.6, -q * Math.PI * 0.85, { w: 0.84, d: 0.76, top: 0.5 }, -1, 'hotelLobby');   // [M]
 			cyl(A('plain'), lf, ax, 0, iz1 - 2.1, 0.55, 0.28, 0.28, 10, P.wood, true);
 			this.plant(A, lf, rx0 + 0.6, iz1 - 0.7);
 		}
@@ -1135,6 +1142,7 @@ export class HotelBuilder
 					put(RF, 'chair', RF.sub(xL + 0.72, 0, zo - 0.95, 0), 0, room, { top: 0.48 });
 					put(RF, 'armchair', RF.sub(xR - 0.62, 0, zo - 0.68, -Math.PI * 0.75), 0, room, { w: 0.84, d: 0.76, top: 0.5 });
 					put(RF, 'lightSwitch', RF.sub(xb - 0.06, 0, zr0 + 0.45, -Math.PI / 2), 0, room, null);
+					put(RF, 'dresser', RF.sub(xL, 0, zbed, Math.PI / 2), 0.25, room, { w: 1.4, d: 0.5 });   // [C] wardrobe anchor (RealismClothing)
 				}
 	}
 
@@ -1246,7 +1254,7 @@ export class HotelBuilder
 			const px = -bw / 4 + k * bw / 2;
 			box(pl, f, px - bw / 4 + 0.06, 0.56, -L / 2 + 0.08, px + bw / 4 - 0.06, 0.72, -L / 2 + 0.48, WHITE, 'b');
 		}
-		box(pl, f, -bw / 2 - 0.15, 0, -L / 2 - 0.08, bw / 2 + 0.15, 1.3, -L / 2, P.headboard, 'b');
+		box(pl, f, -bw / 2 - 0.04, 0, -L / 2 - 0.08, bw / 2 + 0.04, 1.3, -L / 2, P.headboard, 'b');   // [K] stops short of the nightstands (was buried in them)
 		box(pl, f, -bw / 2 - 0.1, 0.6, -L / 2, bw / 2 + 0.1, 1.22, -L / 2 + 0.04, mul(P.headboard, 1.15));
 	}
 

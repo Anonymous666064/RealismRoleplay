@@ -8,6 +8,9 @@ import * as Utils from '../core/FunctionLibrary';
 import { SpringSimulator } from '../physics/spring_simulation/SpringSimulator';
 import { World } from '../world/World';
 import { EntityType } from '../enums/EntityType';
+import { RealismCarPhysics, carPhysicsApi } from './RealismCarPhysics';   // [I]
+import { installImpactHook } from './RealismDriveModel';   // [AD]
+import { ensureDriveFx, drivingApi } from './RealismDriveFx';   // [AD]
 
 export class Car extends Vehicle implements IControllable
 {
@@ -41,6 +44,8 @@ export class Car extends Vehicle implements IControllable
 	private shiftTimer: number;
 	private timeToShift: number = 0.2;
 
+	/** [I] suspension / tire model (RealismCarPhysics.ts); null = stock cannon RaycastVehicle. */
+	public realismPhysics: RealismCarPhysics = null;
 	private canTiltForwards: boolean = false;
 	private characterWantsToExit: boolean = false;
 
@@ -58,8 +63,10 @@ export class Car extends Vehicle implements IControllable
 		});
 
 		this.readCarData(gltf);
+		this.realismPhysics = RealismCarPhysics.attach(this);   // [I] spring-damper suspension + tire model (vehicles.physics)
 
 		this.collision.preStep = (body: CANNON.Body) => { this.physicsPreStep(body, this); };
+		installImpactHook(this);   // [AD] window.RealismVehicleDamage.onImpact on hard hits
 
 		this.actions = {
 			'throttle': new KeyBinding('KeyW'),
@@ -70,6 +77,8 @@ export class Car extends Vehicle implements IControllable
 			'exitVehicle': new KeyBinding('KeyF'),
 			'seat_switch': new KeyBinding('KeyX'),
 			'view': new KeyBinding('KeyV'),
+			'gearUp': new KeyBinding('KeyE'),     // [AD] vehicles.gearbox: 'manual' only
+			'gearDown': new KeyBinding('KeyQ'),
 		};
 
 		this.steeringSimulator = new SpringSimulator(60, 10, 0.6);
@@ -89,6 +98,12 @@ export class Car extends Vehicle implements IControllable
 	public update(timeStep: number): void
 	{
 		super.update(timeStep);
+		if (this.world && !(this.world as any).realismCarPhysics) (this.world as any).realismCarPhysics = carPhysicsApi();   // [I]
+		if (this.world && !(this.world as any).realismDriving) (this.world as any).realismDriving = drivingApi(this.world);   // [AD]
+		// [AD] player-driven car on the realistic drive model: it steers, shifts and drives itself in the physics step
+		const drv = this.realismPhysics && this.realismPhysics.enabled ? this.realismPhysics.drive : null;
+		const driveOn = !!(drv && drv.active && this.controllingCharacter !== undefined);
+		if (driveOn) ensureDriveFx(this.world, this);
 
 		const tiresHaveContact = this.rayCastVehicle.numWheelsOnGround > 0;
 
@@ -120,7 +135,8 @@ export class Car extends Vehicle implements IControllable
 		const tsf = this.topSpeedFactor;
 		this.steeringSimulator.mass = this.steeringMass;
 
-		if (this.shiftTimer > 0)
+		if (driveOn) { /* [AD] gearbox + engine live in RealismDriveModel */ }
+		else if (this.shiftTimer > 0)
 		{
 			this.shiftTimer -= timeStep;
 			if (this.shiftTimer < 0) this.shiftTimer = 0;
@@ -151,11 +167,20 @@ export class Car extends Vehicle implements IControllable
 		}
 
 		// Steering
-		this.steeringSimulator.simulate(timeStep);
-		this.setSteeringValue(this.steeringSimulator.position);
-		if (this.steeringWheel !== undefined) this.steeringWheel.rotation.z = -this.steeringSimulator.position * 2;
+		if (driveOn)
+		{
+			// [AD] the drive model set the wheel angles; the steering wheel follows them
+			if (this.steeringWheel !== undefined) this.steeringWheel.rotation.z = -drv.steer * this.maxSteerVal * 2;
+		}
+		else
+		{
+			this.steeringSimulator.simulate(timeStep);
+			this.setSteeringValue(this.steeringSimulator.position);
+			if (this.steeringWheel !== undefined) this.steeringWheel.rotation.z = -this.steeringSimulator.position * 2;
+		}
 
-		if (this.rayCastVehicle.numWheelsOnGround < 3 && Math.abs(this.collision.velocity.length()) < 0.5)	
+		// [AD] the drive model turns an upset car back over (hop + guided roll) instead of snapping it upright
+		if (!driveOn && this.rayCastVehicle.numWheelsOnGround < 3 && Math.abs(this.collision.velocity.length()) < 0.5)	
 		{	
 			this.collision.quaternion.copy(this.collision.initQuaternion);	
 		}
@@ -254,7 +279,7 @@ export class Car extends Vehicle implements IControllable
 		let driftCorrection = Utils.getSignedAngleBetweenVectors(Utils.threeVector(velocity), forward);
 
 		const maxSteerVal = this.maxSteerVal;
-		let speedFactor = THREE.MathUtils.clamp(this.speed * 0.3, 1, Number.MAX_VALUE);
+		let speedFactor = this.realismPhysics && this.realismPhysics.enabled ? this.realismPhysics.steerFactor(this.speed) : THREE.MathUtils.clamp(this.speed * 0.3, 1, Number.MAX_VALUE);   // [I] speed-sensitive steering per preset
 
 		if (this.actions.right.isPressed)
 		{

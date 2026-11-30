@@ -159,6 +159,31 @@ export function buildWeaponGeometry(kind: string): { geom: THREE.BufferGeometry;
 		muzzle = new THREE.Vector3(0, 0.055, 0.585); support = 0.27; length = 0.92;
 		sight.set(0, 0.118, -0.05);    // rear aperture on the carry handle, front post top at 0.125
 	}
+	else if (kind === 'taser')
+	{
+		// [B] Taser X26 style: yellow body, black cartridge, black grip
+		const YEL = [0.93, 0.78, 0.08];
+		b.box(0, 0.052, 0.045, 0.034, 0.046, 0.16, YEL);            // body
+		b.box(0, 0.052, 0.14, 0.038, 0.052, 0.04, BLACK);           // cartridge
+		b.box(0, 0.085, 0.01, 0.012, 0.012, 0.07, BLACK);           // top rail / sight
+		b.box(0, -0.034, -0.008, 0.03, 0.1, 0.042, BLACK, -12);     // grip
+		b.box(0, 0.006, 0.04, 0.006, 0.024, 0.045, BLACK);          // trigger guard
+		b.box(0.012, 0.052, 0.161, 0.006, 0.006, 0.004, [0.85, 0.85, 0.85]);   // dart ports
+		b.box(-0.012, 0.052, 0.161, 0.006, 0.006, 0.004, [0.85, 0.85, 0.85]);
+		muzzle = new THREE.Vector3(0, 0.052, 0.165); support = 0.0; length = 0.2;
+		sight.set(0, 0.092, -0.01);
+	}
+	else if (kind === 'cuffs')
+	{
+		// [B] handcuffs: two rings (short cylinders) and a chain, held by one ring
+		b.cyl(0, 0, 0.03, 0.032, 0.008, STEEL, 10);
+		b.cyl(0, 0, 0.03, 0.022, 0.0085, DARK, 10);
+		b.cyl(0, 0, 0.115, 0.032, 0.008, STEEL, 10);
+		b.cyl(0, 0, 0.115, 0.022, 0.0085, DARK, 10);
+		b.box(0, 0, 0.073, 0.008, 0.008, 0.03, STEEL);             // chain
+		muzzle = new THREE.Vector3(0, 0, 0.15); support = 0.0; length = 0.15;
+		sight.set(0, 0.04, 0);
+	}
 	else
 	{
 		// unknown kind: generic pistol-like block

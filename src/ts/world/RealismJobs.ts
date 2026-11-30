@@ -289,6 +289,9 @@ export class RealismJobs
 	public stationSpot(dept: string): { x: number; y: number; z: number; name: string } | null
 	{
 		const data = this.ctx.data;
+		const rs: any = (this.world as any).realismPoliceStations;   // [D] lobby of the renovated station (in front of the front desk)
+		const rp = rs && typeof rs.reportSpot === 'function' && (dept === 'police' || dept === 'sheriff') ? rs.reportSpot(dept) : null;
+		if (rp) return { x: rp.x, y: rp.y + 1.1, z: rp.z, name: dept === 'police' ? 'Police Department' : 'Sheriff Station' };   // [D]
 		if (dept === 'police')
 		{
 			const sc = data.scenarios.filter((s) => s.id === 'police')[0];

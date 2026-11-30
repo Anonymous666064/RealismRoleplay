@@ -28,9 +28,9 @@ export const DEFAULT_PLAYER: any = {
         scale: 1.7,            // 1 = original boxman (1.02 m). 2.0 does not fit the doorways (see notes).
         seatedScale: 1.2,      // keep a natural seated body size while fitting vehicle interiors
         models: {
-                male: { height: 1.70, scale: 1, y: 0, seatedScale: 0.72, seatedY: 0 },
-                female: { height: 1.68, scale: 1, y: 0, seatedScale: 0.72, seatedY: 0 },
-                femaleAthlete: { height: 1.70, scale: 1, y: 0, seatedScale: 0.72, seatedY: 0 },
+                male: { height: 1.70, scale: 0.01, y: 0, seatedScale: 0.72, seatedY: 0 },
+                female: { height: 1.68, scale: 0.01, y: 0, seatedScale: 0.72, seatedY: 0 },
+                femaleAthlete: { height: 1.70, scale: 0.01, y: 0, seatedScale: 0.72, seatedY: 0 },
         },
         speed: 'auto',         // 'auto' = sqrt(scale), or a number (1 = original speeds)
         capsuleRadius: 0.32,   // metres, upper limit of the physics capsule radius (doorways are 0.8..0.95 m)
@@ -109,7 +109,11 @@ export class RealismPlayer implements IUpdatable
                         ch.__realismScaleVersion = this.version;
                         ch.cameraDistanceBase = Number(this.settings.cameraDistance) || 1.6;
                         const gender = ch.realismGender === 'female' ? 'female' : 'male';
-                        ch.setModelFit(this.settings.models && this.settings.models[gender]);
+                        // [Y] a character picked in the Characters panel (RealismCharacters.ts) keeps its own height,
+                        // as long as that model is still the one shown (a story mission may swap in another one)
+                        const own = ch.realismModelFit;
+                        const shown = ch.modelContainer && ch.modelContainer.children ? ch.modelContainer.children[0] : null;
+                        ch.setModelFit(own && own.scene && own.scene === shown ? own : this.settings.models && this.settings.models[gender]);
                         ch.applyPlayerScale(this.scale, { seatedScale: this.seatedScale, speedFactor: this.speedFactor, capsuleRadius: Number(this.settings.capsuleRadius) || 0 });
                         if (typeof ch.setSeatingConfig === 'function') ch.setSeatingConfig(this.settings.seating);
                         this.applied++;

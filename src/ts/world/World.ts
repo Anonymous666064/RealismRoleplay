@@ -33,6 +33,7 @@ import { Sky } from './Sky';
 import { Ocean } from './Ocean';
 import { buildRealismWorld } from './RealismWorldBuilder';
 import { RealismUI } from './RealismUI';
+import { isMobileEnv, readDeviceEnv } from '../ui/RealismInputCore';
 
 export class World
 {
@@ -93,7 +94,8 @@ export class World
 
 		// Renderer
 		this.renderer = new THREE.WebGLRenderer();
-		this.renderer.setPixelRatio(window.devicePixelRatio);
+		// [AF] phones report 2..3: start at most at 1.5 there (the performance preset sets the real value once built)
+		this.renderer.setPixelRatio(isMobileEnv(readDeviceEnv()) ? Math.min(window.devicePixelRatio || 1, 1.5) : window.devicePixelRatio);
 		this.renderer.setSize(window.innerWidth, window.innerHeight);
 		this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
 		this.renderer.toneMappingExposure = 1.0;

@@ -59,6 +59,13 @@ export interface PropertyRecord
 	hood: boolean;
 	tint: number[];
 	label: string;
+	// [G] listing details (SV Realty, For Sale signs, realtor calls)
+	beds: number;
+	baths: number;
+	sqft: number;
+	description: string;
+	mountain: string;    // '' | 'mansion' | 'home' (RealismMountainHomes.ts)
+	realtor: { name: string; phone: string; agency: string };
 }
 
 export interface PropertySettings
@@ -116,6 +123,7 @@ export function propertyKind(b: Building): string | null
 {
 	if (!b) return null;
 	if (b.custom === 'hotel') return 'hotel';
+	if (b.custom === 'mhome') return 'house';                         // [G] mountainside homes
 	if (b.custom) return null;                                       // police, sheriff, prison, lookout ...
 	if (b.role === 'wall' || b.role === 'tower') return null;
 	if (!(b.enterable || b.closed) || b.w < 6 || b.d < 6) return null;
@@ -204,7 +212,9 @@ export class RealismProperties
 			const above = b.h + b.baseY - (b.groundY !== undefined ? b.groundY : b.baseY);
 			const floors = kind === 'house' ? Math.max(1, b.floors || 1) : Math.max(1, b.floors || Math.round(above / 3.4));
 			const area = Math.round(b.w * b.d * floors);
+			const mh: any = (b as any).rrMountainHome;
 			let mult = REGION_MULT[region] || 0.85;
+			if (mh) mult = (mh.kind === 'mansion' ? 2.8 : 2.0) * (0.92 + Math.min(150, Math.max(0, mh.padY || 0)) * 0.0016);   // [G] Verano Peak view premium, higher = pricier
 			if (b.district === 'hood') mult *= 0.45;
 			if (b.closed) mult *= 0.6;
 			mult *= 0.6 + 0.4 * (b.condition !== undefined ? b.condition : 1);
@@ -214,8 +224,10 @@ export class RealismProperties
 				id: 'b' + i, buildingIndex: i, name: '', kind: kind, sub: b.sub || '', price: price, owned: !!this.owned['b' + i], income: income,
 				district: hood || REGION_NAME[region] || 'San Verano County', region: region, x: b.x, z: b.z, floors: floors, area: area,
 				npcHome: npcHome, closed: !!b.closed, hood: b.district === 'hood', tint: b.tint ? b.tint.slice(0, 3) : [0.7, 0.7, 0.7], label: b.label || '',
+				beds: 0, baths: 0, sqft: 0, description: '', mountain: mh ? mh.kind : '', realtor: null,
 			};
 			rec.name = this.nameFor(b, rec, namer);
+			listingDetails(b, rec);
 			out.push(rec);
 			this.byId[rec.id] = rec;
 			this.byIndex[i] = rec;
@@ -229,6 +241,7 @@ export class RealismProperties
 		if (r.kind === 'hotel' && b.label) return titleCase(b.label);
 		if (r.kind === 'bank' && b.label) return titleCase(b.label);
 		const st = namer.nearest(b.x, b.z);
+		if (r.mountain && b.label) return b.label + ', ' + (10 + (r.buildingIndex * 13) % 80) * 10 + ' ' + st;   // [G]
 		const no = 100 + ((r.buildingIndex * 37) % 89) * 20 + (r.buildingIndex % 2);
 		if (r.kind === 'motel') return (b.label && b.label !== 'MOTEL' ? titleCase(b.label) : st.split(' ')[0] + ' Motor Inn');
 		if (b.label && r.kind !== 'house') return titleCase(b.label) + ', ' + st;
@@ -412,6 +425,55 @@ export class RealismProperties
 			get lastError(): string { return self.lastError; },
 		};
 	}
+}
+
+// ---------------------------------------------------------------------- [G] listing details
+
+const REALTOR_FIRST = ['Dana', 'Marcus', 'Elena', 'Trevor', 'Priya', 'Lou', 'Monica', 'Ray', 'Celeste', 'Hector', 'Janelle', 'Owen', 'Tasha', 'Victor', 'Gina', 'Darnell'];
+const REALTOR_LAST = ['Whitaker', 'Delgado', 'Brooks', 'Kessler', 'Nair', 'Castillo', 'Prescott', 'Okafor', 'Lindqvist', 'Reyes', 'Hart', 'Moreau', 'Bishop', 'Tran'];
+const AGENCY = ['SV Realty', 'Verano Peak Estates', 'Coastline Homes', 'Bayside Brokers'];
+
+/** Realtor for a property: deterministic per building index; phone numbers are unique per property. */
+export function realtorFor(buildingIndex: number, mountain?: string): { name: string; phone: string; agency: string }
+{
+	let h = (buildingIndex + 0x9e37) | 0;
+	h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); h = Math.imul(h ^ (h >>> 16), 0x45d9f3b); h = (h ^ (h >>> 16)) >>> 0;
+	const name = REALTOR_FIRST[h % REALTOR_FIRST.length] + ' ' + REALTOR_LAST[(h >>> 11) % REALTOR_LAST.length];
+	const agency = mountain ? AGENCY[1] : AGENCY[(h >>> 16) % AGENCY.length];
+	const n = 2000 + buildingIndex;   // 555-2000 .. 555-9999, one per building
+	const phone = '555-' + ('0000' + n).slice(-4);
+	return { name: name, phone: phone, agency: agency };
+}
+
+/** Normalises a typed number to its 7 digits ("(555) 201-3", "5552013" -> "5552013"). */
+export function phoneDigits(s: string): string { return String(s || '').replace(/\D/g, '').slice(-7); }
+
+function listingDetails(b: any, r: PropertyRecord): void
+{
+	r.sqft = Math.round(r.area * 10.764);
+	r.realtor = realtorFor(r.buildingIndex, r.mountain);
+	const mh = b.rrMountainHome;
+	if (mh)
+	{
+		r.beds = mh.kind === 'mansion' ? 5 : 3;
+		r.baths = mh.kind === 'mansion' ? 7 : 4;
+		if (mh.counts) { r.beds = mh.counts.beds; r.baths = mh.counts.baths; }
+		r.description = mh.kind === 'mansion'
+			? 'Three-level contemporary estate cut into the slopes of Verano Peak: glass walls, cantilevered terraces over the valley, roof terrace, private garage and driveway off Summit Road. ' + r.beds + ' bedrooms, each with its own bath, chef\'s kitchen, lounge and walk-in wardrobes.'
+			: 'Two-storey mountain home on Summit Road with a deck over the valley, open living and kitchen, ' + r.beds + ' bedrooms with wardrobes and ' + r.baths + ' bathrooms. Fully furnished, move-in ready.';
+		return;
+	}
+	if (r.kind === 'house' || r.kind === 'apartment')
+	{
+		const per = r.kind === 'apartment' ? 60 : 38;
+		r.beds = Math.max(1, Math.min(r.kind === 'apartment' ? 40 : 5, Math.round(r.area / per)));
+		r.baths = Math.max(1, Math.floor(r.beds / 2) + (r.floors > 1 ? 1 : 0));
+		r.description = r.kind === 'house'
+			? (r.hood ? 'Fixer-upper in ' + r.district + '. ' : 'Family home in ' + r.district + '. ') + r.beds + ' bed, ' + r.baths + ' bath on ' + r.floors + (r.floors > 1 ? ' floors' : ' floor') + (r.npcHome ? '. Currently tenant-occupied.' : '.')
+			: 'Apartment block in ' + r.district + ' with about ' + r.beds + ' units. Earns rent daily.';
+		return;
+	}
+	r.description = (KIND_LABEL[r.kind] || 'Property') + ' in ' + r.district + ', ' + r.floors + (r.floors > 1 ? ' floors' : ' floor') + ', ' + r.sqft.toLocaleString('en-US') + ' sq ft' + (r.income ? '. Earns about $' + r.income.toLocaleString('en-US') + ' per day.' : '.') + (r.closed ? ' Needs work.' : '');
 }
 
 /** Nearest named road for street addresses (coarse 64 m grid of road points). */
