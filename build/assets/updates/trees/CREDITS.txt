@@ -1,0 +1,4 @@
+Procedural trees (RealismTrees.ts), copied from "realistic-car" by Patch (MIT, third-party/LICENSE-realistic-car.txt), public/stage/:
+  trees.bin, trees.json   pines and aspens grown with ez-tree by Daniel Greenheck (MIT, third-party/LICENSE-ez-tree.txt), https://github.com/dgreenheck/ez-tree
+  pine-leaf.webp, aspen-leaf.webp   ez-tree's own leaves (MIT, (c) 2024 Daniel Greenheck)
+  bark-pine.webp, bark-aspen.webp   ambientCG Bark 003 / Bark 002 (CC0 1.0), https://ambientcg.com

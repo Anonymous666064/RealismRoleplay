@@ -1,0 +1,2083 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Realism Games Launcher</title>
+  <style>
+/* ===== Realism Games Launcher ===== */
+:root {
+  --accent: #fcaf17;
+  --accent-ink: #000;
+  --bg: #000;
+  --panel: #0f0f0f;
+  --panel-2: #161616;
+  --panel-3: #1f1f1f;
+  --line: #262626;
+  --text: #fff;
+  --muted: #9a9a9a;
+  --dim: #5f5f5f;
+  --danger: #e5484d;
+  --ok: #3ccf6e;
+  --sidebar: 248px;
+  --titlebar: 48px;
+  --font: "Helvetica Neue", Arial, "Segoe UI", Roboto, sans-serif;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; }
+body.reduced * { transition: none !important; animation: none !important; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+input, select { font: inherit; color: inherit; }
+svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: #2a2a2a; border: 3px solid #000; border-radius: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+
+#app { height: 100%; display: flex; flex-direction: column; }
+
+/* ----- Brand ----- */
+.brand-mark {
+  display: inline-grid; place-items: center;
+  width: 30px; height: 30px; border-radius: 6px;
+  background: var(--accent); color: var(--accent-ink);
+  font-weight: 900; font-size: 13px; letter-spacing: -.5px; font-style: italic;
+}
+.brand-mark.sm { width: 26px; height: 26px; font-size: 11px; }
+
+/* ----- Title bar ----- */
+.titlebar {
+  height: var(--titlebar); flex: none; display: flex; align-items: center; gap: 16px;
+  padding: 0 14px; background: #000; border-bottom: 1px solid var(--line);
+  user-select: none;
+}
+.tb-left { display: flex; align-items: center; gap: 12px; width: calc(var(--sidebar) - 14px); }
+.tb-title { font-size: 12px; font-weight: 700; letter-spacing: 2px; color: var(--muted); }
+.tb-search {
+  flex: 1; max-width: 420px; display: flex; align-items: center; gap: 8px;
+  background: var(--panel-2); border: 1px solid var(--line); border-radius: 4px; padding: 0 10px; height: 32px;
+}
+.tb-search svg { width: 16px; height: 16px; color: var(--dim); }
+.tb-search input { flex: 1; background: none; border: 0; outline: 0; font-size: 13px; }
+.tb-search:focus-within { border-color: #444; }
+.tb-right { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.tb-btn { width: 34px; height: 34px; display: grid; place-items: center; border-radius: 4px; color: var(--muted); }
+.tb-btn:hover { background: var(--panel-3); color: #fff; }
+.tb-user { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 700; cursor: pointer; padding: 4px 8px; border-radius: 4px; }
+.tb-user:hover { background: var(--panel-3); }
+
+/* ----- Shell ----- */
+.shell { flex: 1; display: flex; min-height: 0; }
+
+/* ----- Sidebar ----- */
+.sidebar {
+  width: var(--sidebar); flex: none; background: #000; border-right: 1px solid var(--line);
+  display: flex; flex-direction: column; min-height: 0;
+}
+.nav { padding: 12px 10px; display: flex; flex-direction: column; gap: 2px; border-bottom: 1px solid var(--line); }
+.nav-item {
+  position: relative; display: flex; align-items: center; gap: 14px; height: 42px; padding: 0 12px;
+  border-radius: 4px; color: var(--muted); font-size: 14px; font-weight: 700; text-align: left;
+  transition: background .15s, color .15s;
+}
+.nav-item:hover { background: var(--panel-2); color: #fff; }
+.nav-item.active { background: var(--panel-3); color: #fff; }
+.nav-item.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; background: var(--accent); border-radius: 2px; }
+.nav-badge { margin-left: auto; min-width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+
+.sb-section { flex: 1; overflow-y: auto; padding: 14px 10px; }
+.sb-label { font-size: 11px; font-weight: 700; letter-spacing: 1.5px; text-transform: uppercase; color: var(--dim); padding: 0 12px 10px; }
+.sb-games { display: flex; flex-direction: column; gap: 2px; }
+.sb-game {
+  display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 4px; text-align: left;
+  color: var(--muted); font-size: 13px; font-weight: 700;
+}
+.sb-game:hover { background: var(--panel-2); color: #fff; }
+.sb-game.active { background: var(--panel-3); color: #fff; }
+.sb-game canvas { width: 36px; height: 36px; border-radius: 3px; flex: none; }
+.sb-game .sg-meta { display: flex; flex-direction: column; min-width: 0; }
+.sb-game .sg-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sb-game .sg-state { font-size: 11px; font-weight: 400; color: var(--dim); }
+.sb-game .sg-state.ok { color: var(--accent); }
+
+.sb-download { margin: 0 10px 10px; padding: 12px; background: var(--panel-2); border-radius: 4px; font-size: 12px; cursor: pointer; }
+.sb-download .sd-top { display: flex; justify-content: space-between; margin-bottom: 8px; font-weight: 700; }
+.sb-download .sd-top span:last-child { color: var(--muted); font-weight: 400; }
+
+.sb-profile { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--line); }
+.avatar {
+  width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  background: linear-gradient(135deg, #333, #111); border: 2px solid var(--accent); font-weight: 900; font-size: 13px;
+}
+.avatar.sm { width: 26px; height: 26px; font-size: 11px; border-width: 1.5px; }
+.sp-name { font-size: 13px; font-weight: 700; }
+.sp-status { font-size: 11px; color: var(--ok); display: flex; align-items: center; gap: 5px; }
+.sp-status::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+
+/* ----- Progress ----- */
+.bar { height: 4px; background: #2a2a2a; border-radius: 2px; overflow: hidden; }
+.bar > i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .25s linear; }
+
+/* ----- Main ----- */
+.main { flex: 1; overflow-y: auto; min-width: 0; background: var(--bg); }
+.view { animation: fadeIn .25s ease; padding-bottom: 48px; }
+@keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.pad { padding: 0 40px; }
+.h-row { display: flex; align-items: center; justify-content: space-between; margin: 36px 0 16px; }
+.h-sec { font-size: 20px; font-weight: 800; }
+.h-page { font-size: 32px; font-weight: 900; padding: 36px 40px 8px; }
+.sub { color: var(--muted); font-size: 14px; }
+.link { color: var(--muted); font-size: 13px; font-weight: 700; }
+.link:hover { color: #fff; }
+
+/* ----- Buttons ----- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 44px; padding: 0 26px; border-radius: 4px; font-size: 14px; font-weight: 800;
+  letter-spacing: .5px; text-transform: uppercase; transition: filter .15s, background .15s, transform .1s;
+}
+.btn:active { transform: scale(.98); }
+.btn-primary { background: var(--accent); color: var(--accent-ink); }
+.btn-primary:hover { filter: brightness(1.1); }
+.btn-ghost { background: rgba(255,255,255,.1); color: #fff; }
+.btn-ghost:hover { background: rgba(255,255,255,.18); }
+.btn-danger { background: rgba(229,72,77,.15); color: #ff8a8d; }
+.btn-danger:hover { background: rgba(229,72,77,.28); }
+.btn-play { height: 56px; min-width: 220px; font-size: 18px; }
+.btn[disabled] { opacity: .45; cursor: not-allowed; filter: none; }
+.btn.wide { width: 100%; }
+.btn svg { width: 18px; height: 18px; }
+.btn-play svg { fill: currentColor; stroke: none; }
+
+/* ----- Game logo (typographic) ----- */
+.game-logo {
+  font-weight: 900; font-style: italic; text-transform: uppercase; line-height: .9;
+  letter-spacing: -1px; font-size: 56px; text-shadow: 0 4px 30px rgba(0,0,0,.6);
+}
+.game-logo small { display: block; font-size: .32em; letter-spacing: 6px; font-style: normal; color: var(--accent); margin-top: 8px; }
+.game-logo.big { font-size: 72px; }
+.game-logo.sm { font-size: 22px; letter-spacing: 0; }
+
+/* ----- Hero ----- */
+.hero { position: relative; height: 520px; overflow: hidden; }
+.hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(0,0,0,.85) 0%, rgba(0,0,0,.35) 50%, transparent 75%), linear-gradient(0deg, #000 0%, transparent 35%); }
+.hero-content { position: absolute; z-index: 1; left: 40px; bottom: 56px; max-width: 560px; }
+.hero-kicker { font-size: 12px; font-weight: 800; letter-spacing: 2px; text-transform: uppercase; color: var(--accent); margin-bottom: 14px; }
+.hero-desc { color: #d6d6d6; font-size: 15px; line-height: 1.55; margin: 18px 0 26px; }
+.hero-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.hero-dots { position: absolute; z-index: 1; right: 40px; bottom: 60px; display: flex; gap: 8px; }
+.hero-dots button { width: 34px; height: 4px; background: rgba(255,255,255,.3); border-radius: 2px; }
+.hero-dots button.on { background: var(--accent); }
+
+/* ----- Cards ----- */
+.grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.grid.tiles { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.card { background: var(--panel); border-radius: 6px; overflow: hidden; cursor: pointer; transition: transform .2s, box-shadow .2s; }
+.card:hover { transform: translateY(-3px); box-shadow: 0 12px 30px rgba(0,0,0,.6), 0 0 0 1px #333; }
+.card .art { position: relative; aspect-ratio: 16/9; }
+.card .art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.card .art .game-logo { position: absolute; left: 14px; bottom: 12px; font-size: 22px; letter-spacing: 0; }
+.card .body { padding: 14px 16px 16px; }
+.card .c-kicker { font-size: 11px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
+.card .c-title { font-size: 16px; font-weight: 800; margin-bottom: 6px; }
+.card .c-text { font-size: 13px; color: var(--muted); line-height: 1.5; }
+.card .c-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
+.price { font-size: 13px; font-weight: 800; }
+.price.soon { color: var(--dim); }
+
+.tile { position: relative; aspect-ratio: 3/4; border-radius: 6px; overflow: hidden; cursor: pointer; background: var(--panel); transition: transform .2s, box-shadow .2s; }
+.tile:hover { transform: translateY(-3px); box-shadow: 0 0 0 2px var(--accent); }
+.tile canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.tile::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(0,0,0,.9), transparent 55%); }
+.tile .t-info { position: absolute; z-index: 1; left: 12px; right: 12px; bottom: 12px; }
+.tile .t-state { font-size: 11px; font-weight: 700; color: var(--muted); margin-top: 6px; text-transform: uppercase; letter-spacing: 1px; }
+.tile .t-state.ok { color: var(--accent); }
+.tile .t-play {
+  position: absolute; z-index: 2; top: 50%; left: 50%; transform: translate(-50%,-50%) scale(.8); opacity: 0;
+  width: 56px; height: 56px; border-radius: 50%; background: var(--accent); color: #000; display: grid; place-items: center; transition: .2s;
+}
+.tile:hover .t-play { opacity: 1; transform: translate(-50%,-50%) scale(1); }
+.tile .t-play svg { fill: currentColor; stroke: none; width: 22px; height: 22px; margin-left: 3px; }
+
+.chips { display: flex; gap: 8px; margin: 8px 0 22px; }
+.chip { height: 32px; padding: 0 16px; border-radius: 16px; background: var(--panel-2); color: var(--muted); font-size: 13px; font-weight: 700; }
+.chip:hover { color: #fff; }
+.chip.on { background: #fff; color: #000; }
+
+/* ----- Game page ----- */
+.gp-hero { position: relative; height: 440px; overflow: hidden; }
+.gp-hero canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.gp-hero::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, #000 0%, rgba(0,0,0,.2) 55%, rgba(0,0,0,.4) 100%); }
+.gp-hero .game-logo { position: absolute; z-index: 1; left: 40px; bottom: 40px; }
+.gp-bar { display: flex; align-items: center; gap: 28px; padding: 0 40px 24px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+.gp-stats { display: flex; gap: 32px; }
+.stat .s-label { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; text-transform: uppercase; color: var(--dim); margin-bottom: 4px; }
+.stat .s-val { font-size: 15px; font-weight: 700; }
+.gp-progress { flex: 1; min-width: 220px; max-width: 360px; }
+.gp-progress .gpp-top { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+.tabs { display: flex; gap: 28px; padding: 0 40px; border-bottom: 1px solid var(--line); }
+.tab { height: 52px; font-size: 14px; font-weight: 800; color: var(--muted); position: relative; text-transform: uppercase; letter-spacing: .5px; }
+.tab:hover { color: #fff; }
+.tab.on { color: #fff; }
+.tab.on::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 3px; background: var(--accent); }
+.gp-body { display: grid; grid-template-columns: 1fr 320px; gap: 40px; padding: 32px 40px; }
+.gp-body p { color: #cfcfcf; line-height: 1.7; font-size: 15px; margin-bottom: 18px; }
+.feat { list-style: none; display: grid; gap: 10px; }
+.feat li { display: flex; gap: 12px; color: #cfcfcf; font-size: 14px; line-height: 1.5; }
+.feat li::before { content: ""; width: 6px; height: 6px; margin-top: 7px; border-radius: 1px; background: var(--accent); flex: none; transform: rotate(45deg); }
+.side-box { background: var(--panel); border-radius: 6px; padding: 20px; display: grid; gap: 14px; align-content: start; }
+.kv { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+.kv span:first-child { color: var(--muted); }
+.kv span:last-child { font-weight: 700; text-align: right; word-break: break-all; }
+.notes { display: grid; gap: 16px; }
+.note { background: var(--panel); border-radius: 6px; padding: 20px 22px; }
+.note h4 { font-size: 16px; margin-bottom: 4px; }
+.note .n-date { font-size: 12px; color: var(--dim); margin-bottom: 12px; }
+
+/* ----- Forms ----- */
+.form { display: grid; gap: 10px; max-width: 760px; }
+.f-group { background: var(--panel); border-radius: 6px; padding: 8px 0; margin-bottom: 18px; }
+.f-group h3 { font-size: 12px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--dim); padding: 12px 22px 8px; }
+.f-row { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 14px 22px; border-top: 1px solid var(--line); }
+.f-row:first-of-type { border-top: 0; }
+.f-row .f-l { flex: 1; }
+.f-row .f-t { font-size: 14px; font-weight: 700; }
+.f-row .f-d { font-size: 12px; color: var(--muted); margin-top: 3px; line-height: 1.5; }
+.inp, .sel {
+  height: 38px; background: #000; border: 1px solid #333; border-radius: 4px; padding: 0 12px; font-size: 13px; outline: none; min-width: 260px;
+}
+.inp:focus, .sel:focus { border-color: var(--accent); }
+.f-inline { display: flex; gap: 8px; align-items: center; }
+.switch { position: relative; width: 44px; height: 24px; flex: none; }
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch i { position: absolute; inset: 0; background: #333; border-radius: 12px; transition: .2s; cursor: pointer; }
+.switch i::after { content: ""; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; background: #fff; border-radius: 50%; transition: .2s; }
+.switch input:checked + i { background: var(--accent); }
+.switch input:checked + i::after { transform: translateX(20px); background: #000; }
+.swatches { display: flex; gap: 8px; }
+.swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid transparent; }
+.swatch.on { border-color: #fff; }
+.btn-sm { height: 34px; padding: 0 14px; font-size: 12px; }
+
+/* ----- Downloads ----- */
+.dl-item { display: flex; align-items: center; gap: 18px; background: var(--panel); border-radius: 6px; padding: 14px; margin-bottom: 12px; }
+.dl-item canvas { width: 120px; height: 68px; border-radius: 4px; flex: none; }
+.dl-item .dl-mid { flex: 1; min-width: 0; }
+.dl-item .dl-name { font-weight: 800; margin-bottom: 4px; }
+.dl-item .dl-meta { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+.empty { color: var(--muted); padding: 40px; text-align: center; background: var(--panel); border-radius: 6px; font-size: 14px; }
+
+/* ----- Runner ----- */
+.runner { position: fixed; inset: 0; z-index: 100; background: #000; }
+.runner[hidden] { display: none; }
+.runner iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #000; }
+.runner-splash { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; background: #000; transition: opacity .5s; }
+.runner-splash.out { opacity: 0; pointer-events: none; }
+.splash-art { position: absolute; inset: 0; width: 100%; height: 100%; opacity: .55; }
+.runner-splash::after { content: ""; position: absolute; inset: 0; background: radial-gradient(ellipse at center, transparent 0%, rgba(0,0,0,.85) 75%); }
+.splash-inner { position: relative; z-index: 1; text-align: center; width: min(520px, 80vw); }
+.splash-bar { height: 3px; background: rgba(255,255,255,.15); margin: 36px auto 14px; width: 70%; overflow: hidden; border-radius: 2px; }
+.splash-bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s; }
+.splash-status { font-size: 12px; letter-spacing: 2px; text-transform: uppercase; color: var(--muted); }
+.splash-tip { position: absolute; z-index: 1; bottom: 36px; left: 0; right: 0; text-align: center; color: #bdbdbd; font-size: 13px; padding: 0 20px; }
+.runner-handle {
+  position: absolute; z-index: 3; top: 10px; left: 10px; padding: 6px; border-radius: 8px;
+  background: rgba(0,0,0,.5); opacity: .15; transition: opacity .2s;
+}
+.runner-handle:hover { opacity: 1; }
+.overlay { position: absolute; inset: 0; z-index: 4; background: rgba(0,0,0,.6); backdrop-filter: blur(8px); display: flex; justify-content: flex-start; }
+.overlay[hidden] { display: none; }
+.overlay-panel {
+  width: 340px; height: 100%; background: rgba(10,10,10,.95); border-right: 1px solid var(--line);
+  padding: 28px 24px; display: flex; flex-direction: column; gap: 10px; animation: slideIn .2s ease;
+}
+@keyframes slideIn { from { transform: translateX(-30px); opacity: 0; } to { transform: none; opacity: 1; } }
+.ov-head { display: flex; gap: 12px; align-items: center; margin-bottom: 18px; }
+.ov-title { font-weight: 900; font-size: 16px; }
+.ov-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.ov-hint { margin-top: auto; font-size: 12px; color: var(--dim); line-height: 1.6; }
+kbd { background: #222; border: 1px solid #333; border-bottom-width: 2px; border-radius: 3px; padding: 1px 6px; font-size: 11px; color: #ddd; font-family: inherit; }
+
+/* ----- Toasts ----- */
+.toasts { position: fixed; right: 20px; bottom: 20px; z-index: 200; display: flex; flex-direction: column; gap: 10px; }
+.toast {
+  display: flex; gap: 12px; align-items: center; min-width: 280px; max-width: 380px;
+  background: #141414; border: 1px solid #2a2a2a; border-left: 3px solid var(--accent); border-radius: 4px;
+  padding: 12px 16px; font-size: 13px; box-shadow: 0 10px 30px rgba(0,0,0,.6); animation: toastIn .25s ease;
+}
+.toast b { display: block; margin-bottom: 2px; }
+.toast span { color: var(--muted); }
+.toast.out { opacity: 0; transform: translateX(20px); transition: .3s; }
+@keyframes toastIn { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
+
+/* ----- Responsive (Chromebooks / phones) ----- */
+@media (max-width: 1000px) {
+  .gp-body { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  :root { --sidebar: 64px; }
+  .tb-title, .nav-item span, .sb-label, .sb-game .sg-meta, .sb-profile > div:last-child, .sb-download { display: none; }
+  .tb-left { width: auto; }
+  .nav-item { justify-content: center; padding: 0; }
+  .sb-game { justify-content: center; padding: 6px 0; }
+  .sb-profile { justify-content: center; padding: 12px 0; }
+  .pad, .h-page { padding-left: 18px; padding-right: 18px; }
+  .hero { height: 420px; }
+  .hero-content { left: 18px; right: 18px; bottom: 36px; }
+  .hero-dots { display: none; }
+  .game-logo { font-size: 40px; }
+  .game-logo.big { font-size: 46px; }
+  .gp-hero .game-logo { left: 18px; }
+  .gp-bar, .tabs, .gp-body { padding-left: 18px; padding-right: 18px; }
+  .f-row { flex-direction: column; align-items: stretch; }
+  .inp, .sel { min-width: 0; width: 100%; }
+  .tb-search { display: none; }
+}
+
+/* ----- Graphics controls ----- */
+.g-row .f-l { min-width: 0; }
+.g-val { color: var(--accent); font-weight: 800; margin-left: 6px; font-variant-numeric: tabular-nums; }
+.rng { -webkit-appearance: none; appearance: none; width: 220px; max-width: 100%; height: 4px; border-radius: 2px; background: #333; outline: none; flex: none; cursor: pointer; }
+.rng::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 2px solid #000; }
+.rng::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--accent); border: 2px solid #000; }
+.g-tag { display: inline-block; margin-left: 4px; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 800; letter-spacing: .5px; text-transform: uppercase; background: #262626; color: var(--muted); }
+.g-tag.ok { background: rgba(60,207,110,.15); color: var(--ok); }
+.g-tag.off { background: rgba(229,72,77,.15); color: #ff8a8d; }
+.warn { color: #ff8a8d; }
+
+/* in-game overlay graphics panel */
+.overlay-panel { overflow-y: auto; }
+.overlay.tuning { background: transparent; backdrop-filter: none; }
+.overlay.tuning .overlay-panel { width: 400px; }
+.ov-gfx { background: var(--panel); border-radius: 6px; padding: 4px 0 12px; }
+.ov-gfx .f-row { flex-direction: column; align-items: stretch; gap: 8px; padding: 10px 14px; }
+.ov-gfx .rng { width: 100%; }
+.ov-gfx .sel { width: 100%; min-width: 0; }
+.ov-gfx .f-d { font-size: 11px; }
+.ov-gfx .btn.wide { width: calc(100% - 28px); margin: 8px 14px 0; }
+.ov-sec { font-size: 11px; font-weight: 800; letter-spacing: 1.5px; text-transform: uppercase; color: var(--dim); padding: 12px 14px 2px; }
+[data-ov="graphics"].on { box-shadow: inset 0 0 0 2px var(--accent); }
+
+/* FPS counter */
+.fps-meter { position: absolute; top: 10px; right: 10px; z-index: 3; padding: 3px 8px; border-radius: 3px; background: rgba(0,0,0,.6); color: var(--ok); font: 700 12px/1.4 ui-monospace, Menlo, Consolas, monospace; pointer-events: none; }
+.fps-meter[hidden] { display: none; }
+
+/* Unload the launcher UI behind the game so the tab only paints the game */
+body.playing #app { display: none; }
+
+/* ---------- Colour tint over the game (temperature) ---------- */
+.gfx-tint { position: absolute; inset: 0; z-index: 2; pointer-events: none; mix-blend-mode: soft-light; }
+
+/* ---------- Presets ---------- */
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.pchip { padding: 7px 14px; border-radius: 16px; background: var(--panel-3); border: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .5px; cursor: pointer; }
+.pchip:hover { color: #fff; }
+.pchip.on { background: var(--accent); border-color: var(--accent); color: #000; }
+
+/* ---------- Mods & Dev ---------- */
+.grow { flex: 1; }
+.empty { padding: 28px; text-align: center; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; margin-top: 12px; }
+.pad-tabs { margin-bottom: 20px; }
+.mods-body { padding-bottom: 40px; }
+.mod-tools { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.mod-note { margin: 0 0 12px; }
+.mod-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 8px; }
+.mod-meta { flex: 1; min-width: 0; }
+.mod-name { font-weight: 800; }
+.mod-sub { font-size: 12px; color: var(--muted); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ide { display: flex; flex-direction: column; gap: 10px; }
+.ide-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ide-name { width: 220px; }
+.ide-edit { display: flex; height: 360px; background: #0a0a0a; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.ide-gutter, .ide-code { margin: 0; padding: 12px 10px; font: 13px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.ide-gutter { width: 48px; flex: none; text-align: right; color: var(--dim); background: #070707; border-right: 1px solid var(--line); overflow: hidden; user-select: none; white-space: pre; }
+.ide-code { flex: 1; resize: none; border: 0; outline: 0; background: transparent; color: #e6e6e6; white-space: pre; overflow: auto; tab-size: 2; }
+.ide-foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+
+/* ---------- Terminal ---------- */
+.term { display: flex; flex-direction: column; background: #050505; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; font: 12px/18px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.term-status { padding: 8px 12px; background: #111; border-bottom: 1px solid var(--line); color: var(--accent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.term-log { height: 280px; overflow: auto; padding: 8px 12px; white-space: pre-wrap; word-break: break-word; color: #cfcfcf; }
+.ide .term-log { height: 160px; }
+.ov-term .term-log { height: 220px; }
+.term-row { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-top: 1px solid var(--line); }
+.term-prompt { color: var(--accent); font-weight: 800; }
+.term-in { flex: 1; background: transparent; border: 0; outline: 0; color: #fff; font: inherit; }
+.tl-cmd { color: #fff; }
+.tl-err { color: var(--danger); }
+.tl-warn { color: var(--accent); }
+.tl-ok { color: var(--ok); }
+.tl-set, .tl-quality { color: #7cc4ff; }
+.tl-fps { color: var(--muted); }
+
+</style>
+</head>
+<body>
+  <div id="app">
+    <!-- Title bar -->
+    <header class="titlebar">
+      <div class="tb-left">
+        <span class="brand-mark">RR</span>
+        <span class="tb-title">GAMES LAUNCHER</span>
+      </div>
+      <div class="tb-search">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+        <input id="search" type="text" placeholder="Search library" autocomplete="off" />
+      </div>
+      <div class="tb-right">
+        <button class="tb-btn" id="btnFull" title="Fullscreen">
+          <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
+        </button>
+        <div class="tb-user" id="tbUser"></div>
+      </div>
+    </header>
+
+    <div class="shell">
+      <!-- Sidebar -->
+      <aside class="sidebar">
+        <nav class="nav">
+          <button class="nav-item" data-view="home">
+            <svg viewBox="0 0 24 24"><path d="M3 11l9-8 9 8v10h-6v-6H9v6H3z"/></svg><span>Home</span>
+          </button>
+          <button class="nav-item" data-view="store">
+            <svg viewBox="0 0 24 24"><path d="M5 7h14l-1 14H6L5 7z"/><path d="M9 7a3 3 0 016 0"/></svg><span>Store</span>
+          </button>
+          <button class="nav-item" data-view="library">
+            <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span>Library</span>
+          </button>
+          <button class="nav-item" data-view="downloads">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg><span>Downloads</span>
+            <i class="nav-badge" id="dlBadge" hidden></i>
+          </button>
+          <button class="nav-item" data-view="mods">
+            <svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16"/></svg><span>Mods &amp; Dev</span>
+          </button>
+          <button class="nav-item" data-view="settings">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg><span>Settings</span>
+          </button>
+        </nav>
+
+        <div class="sb-section">
+          <div class="sb-label">My Library</div>
+          <div id="sbGames" class="sb-games"></div>
+        </div>
+
+        <div class="sb-download" id="sbDownload" hidden></div>
+
+        <div class="sb-profile" id="sbProfile"></div>
+      </aside>
+
+      <!-- Main content -->
+      <main class="main" id="main"></main>
+    </div>
+  </div>
+
+  <!-- Game runner: the game .html file is executed inside this frame -->
+  <div id="runner" class="runner" hidden>
+    <iframe id="gameFrame" title="Game"
+      allow="fullscreen; autoplay; gamepad; clipboard-read; clipboard-write; pointer-lock"
+      allowfullscreen></iframe>
+
+    <div class="runner-splash" id="runnerSplash">
+      <canvas class="splash-art" data-art="1"></canvas>
+      <div class="splash-inner">
+        <div class="game-logo big" id="splashLogo"></div>
+        <div class="splash-bar"><i id="splashFill"></i></div>
+        <div class="splash-status" id="splashStatus">Launching…</div>
+      </div>
+      <div class="splash-tip" id="splashTip"></div>
+    </div>
+
+    <div class="gfx-tint" id="tint" hidden></div>
+    <div class="fps-meter" id="fpsMeter" hidden></div>
+
+    <button class="runner-handle" id="runnerHandle" title="Launcher overlay (Home)">
+      <span class="brand-mark sm">RR</span>
+    </button>
+
+    <div class="overlay" id="overlay" hidden>
+      <div class="overlay-panel">
+        <div class="ov-head">
+          <span class="brand-mark">RR</span>
+          <div>
+            <div class="ov-title" id="ovTitle"></div>
+            <div class="ov-sub" id="ovSub"></div>
+          </div>
+        </div>
+        <button class="btn btn-primary wide" data-ov="resume">Resume</button>
+        <button class="btn btn-ghost wide" data-ov="graphics">Graphics &amp; Performance</button>
+        <div class="ov-gfx" id="ovGfx" hidden></div>
+        <button class="btn btn-ghost wide" data-ov="terminal">Terminal</button>
+        <div class="ov-gfx ov-term" id="ovTerm" hidden></div>
+        <button class="btn btn-ghost wide" data-ov="fullscreen">Toggle Fullscreen</button>
+        <button class="btn btn-ghost wide" data-ov="restart">Restart Game</button>
+        <button class="btn btn-ghost wide" data-ov="newtab">Open in New Tab</button>
+        <button class="btn btn-danger wide" data-ov="exit">Exit to Launcher</button>
+        <div class="ov-hint">Press <kbd>Home</kbd> or <kbd>F9</kbd> to toggle this overlay</div>
+      </div>
+    </div>
+  </div>
+
+  <input type="file" id="filePick" accept=".html,.htm,text/html" hidden />
+  <div class="toasts" id="toasts"></div>
+
+  <script>window.RR_DEFAULT_MODS = [{"id": "example-crosshair", "name": "Crosshair", "description": "Draws a small dot in the middle of the game screen. Nothing in the game changes.", "target": "launcher", "type": "js", "code": "// @name   Crosshair\n// @target launcher\n// @type   js\n// @desc   Draws a small dot in the middle of the game screen. Nothing in the game changes.\n\nconst dot = document.createElement('div');\ndot.setAttribute('data-rr-mod-el', '');   // removed automatically when the mod is turned off\ndot.style.cssText = 'position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;' +\n  'border-radius:50%;background:#fcaf17;box-shadow:0 0 0 2px rgba(0,0,0,.6);z-index:3;pointer-events:none';\ndocument.getElementById('runner').appendChild(dot);\nrr.log('Crosshair on');\n"}, {"id": "example-fps-logger", "name": "FPS Logger", "description": "Writes the game FPS to the terminal every 5 seconds.", "target": "launcher", "type": "js", "code": "// @name   FPS Logger\n// @target launcher\n// @type   js\n// @desc   Writes the game FPS to the terminal every 5 seconds.\n\nlet last = 0;\nrr.onFrame((t) => {\n  if (t - last < 5000) return;\n  last = t;\n  const s = rr.status();\n  rr.log(`FPS ${s.gameFps ?? s.displayFps}  |  ${s.frameMs} ms  |  res ${s.resolution}%`);\n});\n"}, {"id": "example-game-title", "name": "Game Info", "description": "Runs inside the running game page (memory only) and prints its title and canvas size.", "target": "game", "type": "js", "code": "// @name   Game Info\n// @target game\n// @type   js\n// @desc   Runs inside the running game page (memory only) and prints its title and canvas size.\n\nconst c = game.document.querySelector('canvas');\nrr.log(`Game page: \"${game.document.title}\"`);\nrr.log(c ? `Canvas ${c.width} x ${c.height}` : 'No canvas found yet');\n"}];</script>
+<script>
+/* =====================================================================
+   Realism Games Launcher
+   ---------------------------------------------------------------------
+   SETUP
+   1. Put launcher.html, launcher.css, launcher.js and the mods/ folder in
+      the ROOT of the game's files, next to index.html. Open
+      /launcher.html on the game's site (realismroleplay.vercel.app/launcher.html).
+   2. Press PLAY. The game runs inside a full-screen frame.
+   3. Press HOME or F9 in game for the overlay (graphics + terminal).
+
+   NOTHING IS ADDED TO THE GAME'S CODE. Because the launcher is on the same
+   site as the game, it reaches the running game page from outside, in
+   memory only: it counts real game FPS, applies the FPS cap, changes
+   resolution and runs mods. Reloading or restarting the game puts the
+   original back. Colour, presets, clarity and shadow tone are drawn over
+   the game frame.
+
+   TERMINAL (Mods & Dev > terminal, or the in-game overlay)
+     help, preset warm, fps 30, res 75, contrast 120, status, mods ...
+     Any JavaScript also works:  rr.preset("cool")  rr.fps(30)  rr.res(75)
+     The same rr object is on window.rr for the browser's devtools console.
+
+   DEFAULT MODS
+     Put mod files in the mods/ folder and list them in DEFAULT_MOD_FILES
+     below. First lines of a mod file:
+       // @name   My Mod
+       // @target launcher | game
+       // @type   js | css
+       // @desc   What it does
+
+   OPTIONAL GAME -> LAUNCHER MESSAGES (only if you ever want them; not needed):
+     parent.postMessage({ type: 'launcher:ready' }, '*');
+     parent.postMessage({ type: 'launcher:progress', value: 0.5 }, '*');
+     parent.postMessage({ type: 'launcher:toast', title: 'Mission Passed', text: '+$750' }, '*');
+     parent.postMessage({ type: 'launcher:overlay' }, '*');
+     parent.postMessage({ type: 'launcher:exit' }, '*');
+   ===================================================================== */
+(() => {
+  'use strict';
+
+  /* ---------- Game catalogue (edit freely) ---------- */
+  const GAMES = [
+    {
+      id: 'realism-roleplay',
+      title: 'Realism Roleplay',
+      logo: 'Realism<br>Roleplay',
+      logoSub: 'San Verano County',
+      kicker: 'Now Playable',
+      tagline: 'An open-world roleplay sandbox built for the browser. Runs on Chromebooks and phones.',
+      url: 'index.html',
+      colorPreset: 'vibrant',   // what the "auto" colour preset uses for this game
+      developer: 'Tha Trenches RP',
+      genre: 'Open World / Roleplay',
+      version: 'v38',
+      size: 'Browser streamed',
+      price: 'FREE',
+      playable: true,
+      art: { seed: 38, pal: ['#07101f', '#3b1d4a', '#e0622b', '#ffcf6b'] },
+      description: [
+        'Welcome to San Verano County. Drive, work, hustle and roleplay your way through a living city built to run smoothly on any device, right in your browser.',
+        'Story Mode "No Turning Back" follows Ethan Vale across 10 chapters and 39 missions. Pick up missions from markers on the map, then roam free between them.'
+      ],
+      features: [
+        'Open world city with interiors, traffic and road network',
+        'Story Mode: 39 missions across 10 chapters',
+        'Cash rewards for every mission completed',
+        'Minimap waypoints and on-screen objectives',
+        'Tuned to hold 30 FPS on Chromebooks and phones'
+      ],
+      tips: [
+        'Story missions start from the gold star on your map.',
+        'Click a mission icon on the full map to set a waypoint.',
+        'Press HOME at any time to open the launcher overlay.'
+      ],
+      patchNotes: [
+        { v: 'v38', date: 'Latest', items: ['New camera and story systems', 'Road network, street poles and car physics improvements', 'Interiors, bathrooms and neighborhood detail'] },
+        { v: 'v37', date: 'Previous', items: ['Performance work for low-end devices', 'Bug fixes and stability'] }
+      ]
+    },
+    {
+      id: 'rr-story',
+      title: 'No Turning Back',
+      logo: 'No Turning<br>Back',
+      logoSub: 'Story Mode',
+      kicker: 'Included with Realism Roleplay',
+      tagline: 'Ethan Vale\u2019s story across Bellwether. 10 chapters, 39 missions.',
+      url: 'index.html',
+      parent: 'realism-roleplay',
+      developer: 'Tha Trenches RP',
+      genre: 'Story / Action',
+      version: 'Chapter 1',
+      size: 'Included',
+      price: 'INCLUDED',
+      playable: true,
+      art: { seed: 91, pal: ['#050505', '#2a0f12', '#a3202a', '#ff7a4d'] },
+      description: ['Launches Realism Roleplay. Choose Story Mode from the start screen to begin Chapter 1.'],
+      features: ['Hand-written missions and dialogue', 'Objective list and map guidance', 'Replay completed missions'],
+      tips: ['Finish a mission to unlock the next gold star.'],
+      patchNotes: [{ v: 'Chapter 1', date: 'Latest', items: ['Missions 01 to 04 playable'] }]
+    },
+    {
+      id: 'rr-online',
+      title: 'Realism Online',
+      logo: 'Realism<br>Online',
+      logoSub: 'Coming Soon',
+      kicker: 'Coming Soon',
+      tagline: 'Multiplayer roleplay with your crew. Stay tuned on Discord.',
+      url: '',
+      developer: 'Tha Trenches RP',
+      genre: 'Multiplayer',
+      version: 'TBA',
+      size: 'TBA',
+      price: 'COMING SOON',
+      playable: false,
+      art: { seed: 7, pal: ['#02060d', '#0d2840', '#1f7a8c', '#9be7ff'] },
+      description: ['Multiplayer is in development.'],
+      features: ['Shared world', 'Crews and jobs'],
+      tips: [],
+      patchNotes: []
+    }
+  ];
+
+  const NEWS = [
+    { kicker: 'Update', title: 'Version 38 is live', text: 'New camera, story systems, road network and interiors.', game: 'realism-roleplay', seed: 12 },
+    { kicker: 'Story Mode', title: 'Chapter 1 now playable', text: 'Start "No Turning Back" from the gold star on your map.', game: 'rr-story', seed: 44 },
+    { kicker: 'Community', title: 'Join the crew on Discord', text: 'Report bugs, share clips and help test new builds.', game: 'rr-online', seed: 63 }
+  ];
+
+  /* ---------- Persistent state ---------- */
+  const KEY = 'rrLauncher.v1';
+  const DEFAULTS = {
+    settings: { launchMode: 'embedded', fullscreen: true, splash: true, accent: '#fcaf17', username: 'Player', reducedMotion: false, urls: {},
+      hideWhilePlaying: true, wakeLock: true, showFps: false },
+    gfx: { preset: 'auto', brightness: 100, contrast: 100, saturation: 100, hue: 0, temperature: 0, clarity: 0, shadowDark: 50,
+      fpsMin: 30, fpsMax: 60, autoRes: true, renderScale: 100 },
+    installed: {}, playtime: {}, lastPlayed: {}, modsOn: {}
+  };
+  const merge = (a, b) => {
+    const o = Array.isArray(a) ? a.slice() : { ...a };
+    for (const k in b) o[k] = (a && typeof a[k] === 'object' && a[k] && !Array.isArray(a[k]) && typeof b[k] === 'object') ? merge(a[k], b[k]) : b[k];
+    return o;
+  };
+  let S;
+  try { S = merge(DEFAULTS, JSON.parse(localStorage.getItem(KEY)) || {}); } catch (e) { S = merge(DEFAULTS, {}); }
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {} };
+
+  /* ---------- Session state ---------- */
+  const downloads = {};      // id -> { p, status, speed }
+  const sessionFiles = {};   // id -> blob URL picked from disk
+  let current = { view: 'home', param: null, tab: 'overview', filter: 'all', hero: 0 };
+  let running = null;        // { id, start, url }
+  let heroTimer = null;
+
+  /* ---------- Helpers ---------- */
+  const $ = (s, r = document) => r.querySelector(s);
+  const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const game = (id) => GAMES.find((g) => g.id === id);
+  const rootId = (g) => g.parent || g.id;
+  const isInstalled = (g) => !!S.installed[rootId(g)];
+  const ONLINE_URL = 'https://realismroleplay.vercel.app';
+  // Opened as a local file (double-clicked)? There is no index.html next to it, so use the live game.
+  const defaultUrl = (g) => (location.protocol === 'file:' && g.url === 'index.html') ? ONLINE_URL : g.url;
+  const gameUrl = (g) => sessionFiles[rootId(g)] || S.settings.urls[rootId(g)] || defaultUrl(game(rootId(g)));
+  const fmtTime = (ms) => {
+    const m = Math.floor((ms || 0) / 60000);
+    if (m < 1) return ms ? '< 1 min' : 'Never';
+    const h = Math.floor(m / 60);
+    return h ? `${h} hr ${m % 60} min` : `${m} min`;
+  };
+  const fmtAgo = (t) => {
+    if (!t) return 'Never';
+    const d = (Date.now() - t) / 1000;
+    if (d < 60) return 'Just now';
+    if (d < 3600) return `${Math.floor(d / 60)} min ago`;
+    if (d < 86400) return `${Math.floor(d / 3600)} hr ago`;
+    return new Date(t).toLocaleDateString();
+  };
+  const initials = (n) => (n || 'P').trim().slice(0, 2).toUpperCase();
+  const PLAY_ICON = '<svg viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z"/></svg>';
+  const DL_ICON = '<svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M4 21h16"/></svg>';
+
+  /* ---------- Procedural key art (no image files needed) ---------- */
+  const rng = (seed) => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  function paintArt(cv) {
+    const g = game(cv.dataset.game) || GAMES[0];
+    const seed = +(cv.dataset.seed || g.art.seed);
+    const pal = g.art.pal;
+    const w = cv.clientWidth || 300, h = cv.clientHeight || 170;
+    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    const c = cv.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const r = rng(seed);
+    let sky = c.createLinearGradient(0, 0, 0, h);
+    sky.addColorStop(0, pal[0]); sky.addColorStop(0.55, pal[1]); sky.addColorStop(0.85, pal[2]);
+    c.fillStyle = sky; c.fillRect(0, 0, w, h);
+    // sun
+    const sx = w * (0.55 + r() * 0.3), sy = h * 0.62, sr = Math.max(w, h) * 0.18;
+    const sun = c.createRadialGradient(sx, sy, 0, sx, sy, sr * 2.2);
+    sun.addColorStop(0, pal[3]); sun.addColorStop(0.25, pal[3] + 'cc'); sun.addColorStop(1, 'transparent');
+    c.fillStyle = sun; c.fillRect(0, 0, w, h);
+    // stars
+    c.fillStyle = 'rgba(255,255,255,.6)';
+    for (let i = 0; i < 40; i++) c.fillRect(r() * w, r() * h * 0.4, 1, 1);
+    // skyline layers
+    const layers = [['rgba(0,0,0,.35)', 0.45], ['rgba(0,0,0,.6)', 0.35], ['#050505', 0.26]];
+    layers.forEach(([col, maxH], li) => {
+      let x = -10;
+      c.fillStyle = col;
+      while (x < w) {
+        const bw = (10 + r() * 34) * (1 + li * 0.4) * (w / 600 + 0.5);
+        const bh = h * (0.08 + r() * maxH);
+        c.fillRect(x, h - bh, bw, bh);
+        if (r() > 0.75) c.fillRect(x + bw * 0.45, h - bh - h * 0.05, 2, h * 0.05); // antenna
+        if (li === 2) {
+          c.fillStyle = 'rgba(255,200,100,.55)';
+          for (let wy = h - bh + 6; wy < h - 6; wy += 7) for (let wx = x + 3; wx < x + bw - 3; wx += 6) if (r() > 0.82) c.fillRect(wx, wy, 2, 3);
+          c.fillStyle = col;
+        }
+        x += bw + r() * 3;
+      }
+    });
+    // palm silhouettes
+    c.strokeStyle = '#030303'; c.fillStyle = '#030303'; c.lineWidth = 3;
+    for (let i = 0; i < 3; i++) {
+      const px = r() * w, ph = h * (0.35 + r() * 0.25);
+      c.beginPath(); c.moveTo(px, h); c.quadraticCurveTo(px + 10, h - ph / 2, px + 4, h - ph); c.stroke();
+      for (let f = 0; f < 7; f++) {
+        const a = (f / 7) * Math.PI * 2;
+        c.beginPath(); c.moveTo(px + 4, h - ph);
+        c.quadraticCurveTo(px + 4 + Math.cos(a) * 20, h - ph - 12, px + 4 + Math.cos(a) * 34, h - ph + Math.abs(Math.sin(a)) * 18 + 6);
+        c.lineWidth = 2; c.stroke();
+      }
+      c.lineWidth = 3;
+    }
+    // grade
+    const vg = c.createLinearGradient(0, 0, 0, h);
+    vg.addColorStop(0.7, 'transparent'); vg.addColorStop(1, 'rgba(0,0,0,.6)');
+    c.fillStyle = vg; c.fillRect(0, 0, w, h);
+  }
+  const paintAll = (root = document) => $$('canvas[data-art]', root).forEach(paintArt);
+  let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => paintAll(), 150); });
+
+  /* ---------- Toasts ---------- */
+  function toast(title, text = '') {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    el.innerHTML = `<span class="brand-mark sm">RR</span><div><b>${esc(title)}</b><span>${esc(text)}</span></div>`;
+    $('#toasts').appendChild(el);
+    setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, 3500);
+  }
+
+  /* ---------- Theme ---------- */
+  function applyTheme() {
+    document.documentElement.style.setProperty('--accent', S.settings.accent);
+    document.body.classList.toggle('reduced', !!S.settings.reducedMotion);
+  }
+
+  /* ---------- Action button for a game ---------- */
+  function actionBtn(g, big) {
+    const cls = big ? 'btn btn-primary btn-play' : 'btn btn-primary';
+    if (!g.playable) return `<button class="btn btn-ghost" disabled>Coming Soon</button>`;
+    const d = downloads[rootId(g)];
+    if (d) return `<button class="${cls}" disabled>${d.status === 'verifying' ? 'Verifying…' : `Installing ${Math.floor(d.p)}%`}</button>`;
+    if (running && rootId(game(running.id)) === rootId(g)) return `<button class="${cls}" data-act="resume" data-id="${g.id}">Running</button>`;
+    if (!isInstalled(g)) return `<button class="${cls}" data-act="install" data-id="${g.id}">${DL_ICON} Install</button>`;
+    return `<button class="${cls}" data-act="play" data-id="${g.id}">${PLAY_ICON} Play</button>`;
+  }
+
+  /* ---------- Sidebar ---------- */
+  function renderSidebar() {
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === current.view || (current.view === 'game' && b.dataset.view === 'library')));
+    const q = ($('#search').value || '').toLowerCase();
+    $('#sbGames').innerHTML = GAMES.filter((g) => g.playable && g.title.toLowerCase().includes(q)).map((g) => {
+      const d = downloads[rootId(g)];
+      const st = d ? `Installing ${Math.floor(d.p)}%` : running && rootId(game(running.id)) === rootId(g) ? 'Running' : isInstalled(g) ? 'Ready to play' : 'Not installed';
+      return `<button class="sb-game ${current.view === 'game' && current.param === g.id ? 'active' : ''}" data-open="${g.id}">
+        <canvas data-art data-game="${g.id}"></canvas>
+        <span class="sg-meta"><span class="sg-name">${esc(g.title)}</span><span class="sg-state ${isInstalled(g) && !d ? 'ok' : ''}">${st}</span></span>
+      </button>`;
+    }).join('');
+    paintAll($('#sbGames'));
+
+    const active = Object.entries(downloads)[0];
+    const sd = $('#sbDownload');
+    if (active) {
+      const [id, d] = active;
+      sd.hidden = false;
+      sd.innerHTML = `<div class="sd-top"><span>${esc(game(id).title)}</span><span>${d.status === 'verifying' ? 'Verifying' : Math.floor(d.p) + '%'}</span></div><div class="bar"><i style="width:${d.p}%"></i></div>`;
+    } else sd.hidden = true;
+    $('#dlBadge').hidden = !active;
+
+    const name = esc(S.settings.username);
+    $('#sbProfile').innerHTML = `<div class="avatar">${esc(initials(S.settings.username))}</div><div><div class="sp-name">${name}</div><div class="sp-status">${running ? 'In game' : 'Online'}</div></div>`;
+    $('#tbUser').innerHTML = `<div class="avatar sm">${esc(initials(S.settings.username))}</div><span>${name}</span>`;
+  }
+
+  /* ---------- Views ---------- */
+  const VIEWS = {
+    home() {
+      const featured = GAMES.filter((g) => g.playable);
+      const g = featured[current.hero % featured.length];
+      const recent = GAMES.filter((x) => S.lastPlayed[x.id]).sort((a, b) => S.lastPlayed[b.id] - S.lastPlayed[a.id]);
+      return `
+        <section class="hero">
+          <canvas data-art data-game="${g.id}"></canvas>
+          <div class="hero-content">
+            <div class="hero-kicker">${esc(g.kicker)}</div>
+            <div class="game-logo">${g.logo}<small>${esc(g.logoSub)}</small></div>
+            <p class="hero-desc">${esc(g.tagline)}</p>
+            <div class="hero-actions">${actionBtn(g, true)}<button class="btn btn-ghost" data-open="${g.id}">View Game</button></div>
+          </div>
+          <div class="hero-dots">${featured.map((_, i) => `<button class="${i === current.hero % featured.length ? 'on' : ''}" data-hero="${i}"></button>`).join('')}</div>
+        </section>
+        ${recent.length ? `<div class="pad"><div class="h-row"><div class="h-sec">Continue Playing</div></div>
+          <div class="grid tiles">${recent.map(tile).join('')}</div></div>` : ''}
+        <div class="pad">
+          <div class="h-row"><div class="h-sec">Latest News</div></div>
+          <div class="grid">${NEWS.map((n) => `
+            <div class="card" data-open="${n.game}">
+              <div class="art"><canvas data-art data-game="${n.game}" data-seed="${n.seed}"></canvas></div>
+              <div class="body"><div class="c-kicker">${esc(n.kicker)}</div><div class="c-title">${esc(n.title)}</div><div class="c-text">${esc(n.text)}</div></div>
+            </div>`).join('')}
+          </div>
+        </div>`;
+    },
+
+    store() {
+      const g = GAMES[0];
+      return `
+        <section class="hero" style="height:380px">
+          <canvas data-art data-game="${g.id}" data-seed="202"></canvas>
+          <div class="hero-content">
+            <div class="hero-kicker">Featured</div>
+            <div class="game-logo">${g.logo}</div>
+            <p class="hero-desc">${esc(g.tagline)}</p>
+            <div class="hero-actions">${actionBtn(g, false)}<span class="price">${g.price}</span></div>
+          </div>
+        </section>
+        <div class="pad">
+          <div class="h-row"><div class="h-sec">All Games</div></div>
+          <div class="grid">${GAMES.map((x) => `
+            <div class="card" data-open="${x.id}">
+              <div class="art"><canvas data-art data-game="${x.id}"></canvas><div class="game-logo">${x.logo}</div></div>
+              <div class="body">
+                <div class="c-kicker">${esc(x.genre)}</div>
+                <div class="c-title">${esc(x.title)}</div>
+                <div class="c-text">${esc(x.tagline)}</div>
+                <div class="c-foot"><span class="price ${x.playable ? '' : 'soon'}">${esc(x.price)}</span>${actionBtn(x, false).replace('btn btn-primary', 'btn btn-primary btn-sm').replace('btn btn-ghost', 'btn btn-ghost btn-sm')}</div>
+              </div>
+            </div>`).join('')}
+          </div>
+        </div>`;
+    },
+
+    library() {
+      const q = ($('#search').value || '').toLowerCase();
+      let list = GAMES.filter((g) => g.title.toLowerCase().includes(q));
+      if (current.filter === 'installed') list = list.filter(isInstalled);
+      if (current.filter === 'recent') list = list.filter((g) => S.lastPlayed[g.id]).sort((a, b) => S.lastPlayed[b.id] - S.lastPlayed[a.id]);
+      return `
+        <div class="h-page">Library</div>
+        <div class="pad">
+          <div class="chips">${['all', 'installed', 'recent'].map((f) => `<button class="chip ${current.filter === f ? 'on' : ''}" data-filter="${f}">${f === 'all' ? 'All Games' : f === 'installed' ? 'Installed' : 'Recently Played'}</button>`).join('')}</div>
+          ${list.length ? `<div class="grid tiles">${list.map(tile).join('')}</div>` : `<div class="empty">No games here yet.</div>`}
+        </div>`;
+    },
+
+    game(id) {
+      const g = game(id) || GAMES[0];
+      const d = downloads[rootId(g)];
+      const tabs = ['overview', 'patch notes', 'launch options'];
+      let body = '';
+      if (current.tab === 'overview') {
+        body = `<div>${g.description.map((p) => `<p>${esc(p)}</p>`).join('')}
+          <div class="h-sec" style="margin:26px 0 14px">Features</div>
+          <ul class="feat">${g.features.map((f) => `<li>${esc(f)}</li>`).join('')}</ul></div>`;
+      } else if (current.tab === 'patch notes') {
+        body = `<div class="notes">${g.patchNotes.length ? g.patchNotes.map((n) => `<div class="note"><h4>${esc(n.v)}</h4><div class="n-date">${esc(n.date)}</div><ul class="feat">${n.items.map((i) => `<li>${esc(i)}</li>`).join('')}</ul></div>`).join('') : '<div class="empty">No patch notes yet.</div>'}</div>`;
+      } else {
+        body = `<div class="form">${launchOptions(g)}</div>`;
+      }
+      return `
+        <section class="gp-hero"><canvas data-art data-game="${g.id}"></canvas><div class="game-logo big">${g.logo}<small>${esc(g.logoSub)}</small></div></section>
+        <div class="gp-bar">
+          ${actionBtn(g, true)}
+          ${d ? `<div class="gp-progress"><div class="gpp-top"><span>${d.status === 'verifying' ? 'Verifying game files' : 'Installing'}</span><span>${Math.floor(d.p)}%</span></div><div class="bar"><i style="width:${d.p}%"></i></div></div>` : ''}
+          <div class="gp-stats">
+            <div class="stat"><div class="s-label">Play Time</div><div class="s-val">${fmtTime(S.playtime[rootId(g)])}</div></div>
+            <div class="stat"><div class="s-label">Last Played</div><div class="s-val">${fmtAgo(S.lastPlayed[g.id])}</div></div>
+            <div class="stat"><div class="s-label">Version</div><div class="s-val">${esc(g.version)}</div></div>
+          </div>
+        </div>
+        <div class="tabs">${tabs.map((t) => `<button class="tab ${current.tab === t ? 'on' : ''}" data-tab="${t}">${t}</button>`).join('')}</div>
+        <div class="gp-body">
+          ${body}
+          <aside class="side-box">
+            <div class="kv"><span>Developer</span><span>${esc(g.developer)}</span></div>
+            <div class="kv"><span>Genre</span><span>${esc(g.genre)}</span></div>
+            <div class="kv"><span>Size</span><span>${esc(g.size)}</span></div>
+            <div class="kv"><span>Status</span><span>${!g.playable ? 'Unavailable' : isInstalled(g) ? 'Installed' : 'Not installed'}</span></div>
+            ${g.playable ? `<div class="kv"><span>Location</span><span>${esc(sessionFiles[rootId(g)] ? 'Local file (this session)' : gameUrl(g))}</span></div>` : ''}
+            ${g.playable && isInstalled(g) ? `<button class="btn btn-ghost btn-sm" data-act="verify" data-id="${g.id}">Verify Integrity</button><button class="btn btn-danger btn-sm" data-act="uninstall" data-id="${g.id}">Uninstall</button>` : ''}
+          </aside>
+        </div>`;
+    },
+
+    downloads() {
+      const act = Object.entries(downloads);
+      const done = GAMES.filter((g) => !g.parent && S.installed[g.id]);
+      return `
+        <div class="h-page">Downloads</div>
+        <div class="pad">
+          <div class="h-row"><div class="h-sec">Active</div></div>
+          ${act.length ? act.map(([id, d]) => `
+            <div class="dl-item"><canvas data-art data-game="${id}"></canvas>
+              <div class="dl-mid"><div class="dl-name">${esc(game(id).title)}</div>
+                <div class="dl-meta">${d.status === 'verifying' ? 'Verifying game files…' : `Downloading · ${Math.floor(d.p)}% · ${d.speed.toFixed(1)} MB/s`}</div>
+                <div class="bar"><i style="width:${d.p}%"></i></div></div>
+              <button class="btn btn-ghost btn-sm" data-act="cancel" data-id="${id}">Cancel</button>
+            </div>`).join('') : '<div class="empty">No active downloads.</div>'}
+          <div class="h-row"><div class="h-sec">Installed</div></div>
+          ${done.length ? done.map((g) => `
+            <div class="dl-item"><canvas data-art data-game="${g.id}"></canvas>
+              <div class="dl-mid"><div class="dl-name">${esc(g.title)}</div><div class="dl-meta">${esc(g.version)} · Up to date</div></div>
+              ${actionBtn(g, false).replace('btn btn-primary', 'btn btn-primary btn-sm')}
+            </div>`).join('') : '<div class="empty">Nothing installed yet.</div>'}
+        </div>`;
+    },
+
+    mods() { return modsView(); },
+
+    settings() {
+      const s = S.settings;
+      const colors = ['#fcaf17', '#ff4d4d', '#3ccf6e', '#3da5ff', '#b06cff', '#ffffff'];
+      return `
+        <div class="h-page">Settings</div>
+        <div class="pad"><div class="form">
+          <div class="f-group"><h3>Account</h3>
+            <div class="f-row"><div class="f-l"><div class="f-t">Display name</div><div class="f-d">Shown in the launcher and sent to the game.</div></div>
+              <input class="inp" data-set="username" value="${esc(s.username)}" maxlength="24"></div>
+          </div>
+          <div class="f-group"><h3>Launching</h3>
+            <div class="f-row"><div class="f-l"><div class="f-t">Launch mode</div><div class="f-d">Embedded runs the game inside the launcher. New tab or same tab opens the game page directly.</div></div>
+              <select class="sel" data-set="launchMode">
+                <option value="embedded" ${s.launchMode === 'embedded' ? 'selected' : ''}>Embedded (in launcher)</option>
+                <option value="window" ${s.launchMode === 'window' ? 'selected' : ''}>New tab</option>
+                <option value="replace" ${s.launchMode === 'replace' ? 'selected' : ''}>Same tab</option>
+              </select></div>
+            <div class="f-row"><div class="f-l"><div class="f-t">Fullscreen on launch</div></div>${sw('fullscreen', s.fullscreen)}</div>
+            <div class="f-row"><div class="f-l"><div class="f-t">Show loading screen</div></div>${sw('splash', s.splash)}</div>
+          </div>
+          <div class="f-group"><h3>Game Locations</h3>${launchOptions(GAMES[0])}</div>
+          <div class="f-group"><h3>Appearance</h3>
+            <div class="f-row"><div class="f-l"><div class="f-t">Accent colour</div></div>
+              <div class="swatches">${colors.map((c) => `<button class="swatch ${s.accent === c ? 'on' : ''}" style="background:${c}" data-accent="${c}"></button>`).join('')}</div></div>
+            <div class="f-row"><div class="f-l"><div class="f-t">Reduce motion</div><div class="f-d">Turns off animations. Helps on slow Chromebooks.</div></div>${sw('reducedMotion', s.reducedMotion)}</div>
+          </div>
+          <div class="f-group"><h3>Graphics: Picture</h3>${gfxPicture()}</div>
+          <div class="f-group"><h3>Graphics: Performance</h3>${gfxPerf()}</div>
+          <div class="f-group"><h3>Browser &amp; Tab</h3>
+            <div class="f-row"><div class="f-l"><div class="f-t">Auto-optimize</div><div class="f-d">Checks this device's GPU, CPU cores, memory and screen refresh rate, then picks FPS cap, resolution and clarity for it.</div></div>
+              <button class="btn btn-primary btn-sm" data-act="autoopt">Auto-optimize</button></div>
+            <div class="f-row"><div class="f-l"><div class="f-t">Device check</div><div class="f-d" id="devInfo">${devInfoHtml()}</div></div>
+              <button class="btn btn-ghost btn-sm" data-act="devcheck">Run check</button></div>
+            <div class="f-row"><div class="f-l"><div class="f-t">Unload launcher while playing</div><div class="f-d">Hides and stops the launcher behind the game so the tab spends its power on the game.</div></div>${sw('hideWhilePlaying', s.hideWhilePlaying)}</div>
+            <div class="f-row"><div class="f-l"><div class="f-t">Keep screen awake while playing</div><div class="f-d">Stops the screen dimming or locking mid-game (where the browser supports it).</div></div>${sw('wakeLock', s.wakeLock)}</div>
+            <div class="f-row"><div class="f-l"><div class="f-t">Show FPS counter</div><div class="f-d">Shows real game FPS and resolution in the corner while playing.</div></div>${sw('showFps', s.showFps)}</div>
+          </div>
+          <div class="f-group"><h3>Terminal &amp; Mods</h3>
+            <div class="f-row"><div class="f-l"><div class="f-t">Mods &amp; Dev</div><div class="f-d">JavaScript terminal, mod editor, your mods and default mods.</div></div>
+              <button class="btn btn-ghost btn-sm" data-view-go="mods">Open</button></div>
+          </div>
+          <div class="f-group"><h3>Data</h3>
+            <div class="f-row"><div class="f-l"><div class="f-t">Reset launcher</div><div class="f-d">Clears install state, play time and settings. Your game saves are not touched.</div></div>
+              <button class="btn btn-danger btn-sm" data-act="reset">Reset</button></div>
+          </div>
+        </div></div>`;
+    }
+  };
+
+  const sw = (key, on) => `<label class="switch"><input type="checkbox" data-set="${key}" ${on ? 'checked' : ''}><i></i></label>`;
+
+  /* ---------- Graphics controls (Settings and the in-game overlay) ----------
+     Nothing here touches the game's code. Colour, clarity and tone are
+     drawn on top of the game frame. Resolution shrinks the game frame and
+     scales it back up, so the game renders fewer pixels. FPS cap and the
+     real game FPS need the launcher on the same site as the game. */
+  const PRESETS = {
+    normal:  { brightness: 100, contrast: 100, saturation: 100, hue: 0, temperature: 0 },
+    vibrant: { brightness: 103, contrast: 112, saturation: 140, hue: 0, temperature: 6 },
+    cool:    { brightness: 100, contrast: 106, saturation: 95,  hue: 0, temperature: -40 },
+    warm:    { brightness: 102, contrast: 104, saturation: 112, hue: 0, temperature: 40 }
+  };
+  const PRESET_NAMES = ['auto', 'normal', 'vibrant', 'cool', 'warm'];
+  const GFX_RANGES = {
+    brightness: [50, 150, 1, '%'], contrast: [50, 150, 1, '%'], saturation: [0, 200, 1, '%'], hue: [-180, 180, 1, '\u00b0'],
+    temperature: [-100, 100, 1, ''], clarity: [0, 100, 1, ''], shadowDark: [0, 100, 1, ''], renderScale: [40, 100, 5, '%']
+  };
+  const gfxVal = (k, v) => k === 'hue' ? `${v}\u00b0` : GFX_RANGES[k][3] === '%' ? `${v}%` : String(v);
+  const autoPreset = () => { const g = running ? game(running.id) : GAMES[0]; return (g && PRESETS[g.colorPreset]) ? g.colorPreset : 'normal'; };
+  const presetLabel = () => S.gfx.preset === 'auto' ? `auto (${autoPreset()})` : S.gfx.preset;
+  function slider(k, title, desc) {
+    const [mn, mx, st] = GFX_RANGES[k];
+    return `<div class="f-row g-row"><div class="f-l"><div class="f-t">${title} <span class="g-val" data-gval="${k}">${gfxVal(k, S.gfx[k])}</span></div>${desc ? `<div class="f-d">${desc}</div>` : ''}</div>
+      <input type="range" class="rng" data-gfx="${k}" min="${mn}" max="${mx}" step="${st}" value="${S.gfx[k]}"></div>`;
+  }
+  const modeTag = () => eng.mode === 'full' ? '<span class="g-tag ok">Same site: works</span>'
+    : eng.mode === 'frame' ? '<span class="g-tag off">Game is on another site: not available</span>'
+    : '<span class="g-tag">Needs the launcher on the game\u2019s site</span>';
+  function gfxPresets() {
+    return `<div class="f-row"><div class="f-l"><div class="f-t">Colour preset</div><div class="f-d">Auto uses the game's own preset (${esc(autoPreset())}). Moving a slider switches to custom.</div></div>
+      <div class="presets">${PRESET_NAMES.map((p) => `<button class="pchip ${S.gfx.preset === p ? 'on' : ''}" data-preset="${p}">${p}</button>`).join('')}${S.gfx.preset === 'custom' ? '<span class="pchip on">custom</span>' : ''}</div></div>`;
+  }
+  function gfxPicture() {
+    return gfxPresets() + slider('brightness', 'Brightness') + slider('contrast', 'Contrast') + slider('saturation', 'Saturation') +
+      slider('temperature', 'Temperature', 'Below 0 is cooler (blue), above 0 is warmer (orange).') + slider('hue', 'Hue') +
+      slider('clarity', 'Clarity', 'Sharpens edges. Costs GPU, so keep it at 0 on Chromebooks.') +
+      slider('shadowDark', 'Shadow depth', 'Lighter or deeper dark tones on screen. 50 is off. Costs GPU when not 50.') +
+      `<div class="f-row"><div class="f-l"><div class="f-t">Reset picture</div></div><button class="btn btn-ghost btn-sm" data-act="gfxreset" data-group="picture">Reset</button></div>`;
+  }
+  function gfxPerf() {
+    const g = S.gfx;
+    const maxOpts = [[0, 'Unlimited'], [24, '24 FPS'], [30, '30 FPS'], [45, '45 FPS'], [60, '60 FPS'], [90, '90 FPS'], [120, '120 FPS']];
+    const minOpts = [[20, '20 FPS'], [24, '24 FPS'], [30, '30 FPS'], [40, '40 FPS'], [45, '45 FPS'], [60, '60 FPS']];
+    return `${slider('renderScale', 'Render resolution', 'Works with any game. Lower renders fewer pixels for more FPS, then scales the picture up to fill the screen.')}
+      <div class="f-row"><div class="f-l"><div class="f-t">FPS cap</div><div class="f-d">Limits the game's frame rate. ${modeTag()}</div></div>
+        <select class="sel" data-gfxsel="fpsMax">${maxOpts.map(([v, l]) => `<option value="${v}" ${g.fpsMax === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="f-row"><div class="f-l"><div class="f-t">Auto resolution</div><div class="f-d">Lowers resolution when game FPS drops under the target, raises it back when there's room. ${modeTag()}</div></div>
+        <label class="switch"><input type="checkbox" data-gfxchk="autoRes" ${g.autoRes ? 'checked' : ''}><i></i></label></div>
+      <div class="f-row"><div class="f-l"><div class="f-t">Auto resolution target</div></div>
+        <select class="sel" data-gfxsel="fpsMin">${minOpts.map(([v, l]) => `<option value="${v}" ${g.fpsMin === v ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+      <div class="f-row"><div class="f-l"><div class="f-t">Reset performance</div></div><button class="btn btn-ghost btn-sm" data-act="gfxreset" data-group="perf">Reset</button></div>`;
+  }
+
+  /* ---------- Apply graphics to the game frame ---------- */
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  function ensureSvgFilter() {
+    if ($('#rrGfxSvg')) return;
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.id = 'rrGfxSvg'; svg.setAttribute('width', '0'); svg.setAttribute('height', '0');
+    svg.style.cssText = 'position:absolute;width:0;height:0;pointer-events:none';
+    svg.innerHTML = `<filter id="rrGfx" color-interpolation-filters="sRGB" x="0" y="0" width="100%" height="100%">
+      <feComponentTransfer id="rrTone"><feFuncR type="gamma" amplitude="1" exponent="1" offset="0"/><feFuncG type="gamma" amplitude="1" exponent="1" offset="0"/><feFuncB type="gamma" amplitude="1" exponent="1" offset="0"/></feComponentTransfer>
+      <feConvolveMatrix id="rrSharp" order="3" preserveAlpha="true" kernelMatrix="0 0 0 0 1 0 0 0 0"/></filter>`;
+    document.body.appendChild(svg);
+  }
+  let curScale = 1;          // live render scale (auto resolution can lower it)
+  function gfxFilter() {
+    const g = S.gfx;
+    let f = '';
+    if (g.brightness !== 100) f += `brightness(${g.brightness / 100}) `;
+    if (g.contrast !== 100) f += `contrast(${g.contrast / 100}) `;
+    if (g.saturation !== 100) f += `saturate(${g.saturation / 100}) `;
+    if (g.hue !== 0) f += `hue-rotate(${g.hue}deg) `;
+    const useTone = g.shadowDark !== 50, useSharp = g.clarity > 0;
+    if (useTone || useSharp) {
+      ensureSvgFilter();
+      const ex = useTone ? (g.shadowDark < 50 ? 1 - (50 - g.shadowDark) / 50 * 0.45 : 1 + (g.shadowDark - 50) / 50 * 0.7) : 1;
+      $$('#rrTone > *').forEach((n) => n.setAttribute('exponent', ex.toFixed(3)));
+      const k = (g.clarity / 100) * 0.5;
+      $('#rrSharp').setAttribute('kernelMatrix', useSharp ? `0 ${-k} 0 ${-k} ${1 + 4 * k} ${-k} 0 ${-k} 0` : '0 0 0 0 1 0 0 0 0');
+      f += 'url(#rrGfx)';
+    }
+    return f.trim();
+  }
+  function applyScale(s) {
+    s = Math.max(0.4, Math.min(1, Math.round(s * 100) / 100));
+    curScale = s;
+    if (s >= 0.999) { frame.style.width = ''; frame.style.height = ''; frame.style.transform = ''; frame.style.transformOrigin = ''; return; }
+    frame.style.width = `${s * 100}%`; frame.style.height = `${s * 100}%`;
+    frame.style.transformOrigin = '0 0'; frame.style.transform = `scale(${1 / s})`;
+  }
+  function applyGfx() {
+    const g = S.gfx;
+    if (g.preset === 'auto') Object.assign(g, PRESETS[autoPreset()]);
+    const f = gfxFilter();
+    frame.style.filter = f;
+    const tint = $('#tint'), t = g.temperature;
+    if (tint) {
+      tint.hidden = !t;
+      if (t) tint.style.background = t > 0 ? `rgba(255,140,40,${(t / 100) * 0.35})` : `rgba(60,140,255,${(-t / 100) * 0.35})`;
+    }
+    $$('#gfxPreview').forEach((el) => { el.style.filter = f; });
+    $$('#gfxPreviewTint').forEach((el) => { el.hidden = !t; el.style.background = tint ? tint.style.background : ''; });
+    if (!g.autoRes || eng.mode !== 'full') applyScale(g.renderScale / 100);
+    else if (curScale > g.renderScale / 100) applyScale(g.renderScale / 100);
+  }
+  function syncGfxInputs() {
+    for (const k in GFX_RANGES) {
+      $$(`[data-gfx="${k}"]`).forEach((el) => { el.value = S.gfx[k]; });
+      $$(`[data-gval="${k}"]`).forEach((el) => { el.textContent = gfxVal(k, S.gfx[k]); });
+    }
+    $$('[data-preset]').forEach((b) => b.classList.toggle('on', b.dataset.preset === S.gfx.preset));
+  }
+  function setGfx(k, v, quiet) {
+    if (!(k in DEFAULTS.gfx)) throw new Error(`Unknown setting "${k}". Try: ${Object.keys(DEFAULTS.gfx).join(', ')}`);
+    const def = DEFAULTS.gfx[k];
+    v = typeof def === 'boolean' ? (v === true || v === 'true' || v === 'on' || v === 1 || v === '1') : typeof def === 'number' ? +v : String(v);
+    if (typeof def === 'number' && !isFinite(v)) throw new Error(`"${k}" needs a number`);
+    if (GFX_RANGES[k]) v = Math.max(GFX_RANGES[k][0], Math.min(GFX_RANGES[k][1], v));
+    if (k === 'preset') {
+      if (v !== 'auto' && v !== 'custom' && !PRESETS[v]) throw new Error(`Presets: ${PRESET_NAMES.join(', ')}`);
+      S.gfx.preset = v;
+      if (PRESETS[v]) Object.assign(S.gfx, PRESETS[v]);
+    } else {
+      if (k in PRESETS.normal && S.gfx.preset !== 'custom' && S.gfx[k] !== v) S.gfx.preset = 'custom';
+      S.gfx[k] = v;
+    }
+    save(); applyGfx(); syncGfxInputs();
+    if (!quiet) tlog('set', `${k} = ${k === 'preset' ? presetLabel() : v}`);
+    return v;
+  }
+
+  /* ---------- Device check / auto-optimize ---------- */
+  let devInfo = null;
+  function devInfoHtml() {
+    if (!devInfo) return 'Not checked yet.';
+    const d = devInfo;
+    return `GPU: ${esc(d.gpu)}${d.software ? ' <b class="warn">(software rendering: turn on hardware acceleration in your browser settings)</b>' : ''}<br>
+      CPU cores: ${d.cores || '?'} \u00b7 Memory: ${d.mem ? d.mem + ' GB' : '?'} \u00b7 Screen: ${d.hz} Hz \u00b7 Pixel ratio: ${d.dpr}${d.battery ? ` \u00b7 Battery: ${d.battery}` : ''}`;
+  }
+  function measureHz() {
+    return new Promise((res) => {
+      let n = 0; const t0 = performance.now();
+      const step = (t) => { n++; if (t - t0 < 700) requestAnimationFrame(step); else res(Math.round((n * 1000) / (t - t0))); };
+      requestAnimationFrame(step);
+    });
+  }
+  async function deviceCheck() {
+    let gpu = 'Unknown', software = false;
+    try {
+      const c = document.createElement('canvas');
+      const gl = c.getContext('webgl') || c.getContext('experimental-webgl');
+      if (!gl) { gpu = 'WebGL unavailable'; software = true; }
+      else {
+        const ext = gl.getExtension('WEBGL_debug_renderer_info');
+        gpu = ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+        software = /swiftshader|llvmpipe|software|basic render/i.test(gpu);
+        const lose = gl.getExtension('WEBGL_lose_context'); lose && lose.loseContext();
+      }
+    } catch (e) {}
+    const raw = await measureHz();
+    const hz = [30, 48, 60, 75, 90, 120, 144, 165, 240].reduce((a, b) => Math.abs(b - raw) < Math.abs(a - raw) ? b : a, 60);
+    let battery = '', onBattery = false;
+    try { if (navigator.getBattery) { const b = await navigator.getBattery(); battery = `${Math.round(b.level * 100)}%${b.charging ? ' charging' : ''}`; onBattery = !b.charging; } } catch (e) {}
+    devInfo = { gpu: String(gpu).slice(0, 90), software, cores: navigator.hardwareConcurrency || 0, mem: navigator.deviceMemory || 0, hz, dpr: +(window.devicePixelRatio || 1).toFixed(2), battery, onBattery };
+    $$('#devInfo').forEach((el) => { el.innerHTML = devInfoHtml(); });
+    tlog('info', `Device: ${devInfo.gpu} | ${devInfo.cores} cores | ${devInfo.mem || '?'} GB | ${devInfo.hz} Hz`);
+    return devInfo;
+  }
+  async function autoOptimize() {
+    const d = await deviceCheck();
+    const mobile = /Android|iPhone|iPad|CrOS/i.test(navigator.userAgent);
+    let tier = 2;
+    if (d.software || (d.mem && d.mem <= 4) || (d.cores && d.cores <= 4) || /intel\(r\) (hd|uhd) graphics [2-6]|mali|powervr|adreno \(tm\) [3-5]/i.test(d.gpu)) tier = 0;
+    else if (mobile || (d.mem && d.mem <= 8) || (d.cores && d.cores <= 6) || /intel/i.test(d.gpu)) tier = 1;
+    if (d.onBattery && tier > 0) tier--;
+    const g = S.gfx;
+    if (tier === 0) Object.assign(g, { fpsMax: 30, fpsMin: 24, autoRes: true, renderScale: 70, clarity: 0, shadowDark: 50 });
+    else if (tier === 1) Object.assign(g, { fpsMax: Math.min(60, d.hz), fpsMin: 30, autoRes: true, renderScale: 85, clarity: Math.min(g.clarity, 15) });
+    else Object.assign(g, { fpsMax: 0, fpsMin: 45, autoRes: true, renderScale: 100 });
+    S.settings.hideWhilePlaying = true;
+    save(); applyGfx(); syncGfxInputs();
+    const msg = ['Low', 'Medium', 'High'][tier] + ` \u00b7 ${g.fpsMax || 'Unlimited'} FPS cap \u00b7 ${g.renderScale}% resolution`;
+    toast('Optimized for this device', msg); tlog('set', `auto-optimize: ${msg}`);
+    if (current.view === 'settings') refresh();
+    refreshOverlayGfx();
+  }
+
+  /* =====================================================================
+     RUNTIME ENGINE
+     Watches the running game and powers the terminal and mods. Two modes:
+       full  : launcher and game on the same site. The launcher can read
+               the game page, cap its FPS, count its real FPS and run game
+               mods inside it (in memory only, never saved into game files).
+       frame : game on another site. The browser blocks reading the game,
+               so only the frame-level controls work (colour, clarity,
+               resolution) and FPS shown is the display rate.
+     ===================================================================== */
+  const eng = { mode: 'off', win: null, dispFps: 0, gameFps: null, frameMs: 0, hooks: new Map(), styles: [], loop: 0, lastLogFps: -1, lastLogT: 0, lastAuto: 0 };
+  let gCount = 0, gLastT = 0, gDecT = -1, gAllow = true, gLast = 0;
+
+  function engineAttach() {
+    eng.win = null; eng.mode = 'frame'; eng.gameFps = null;
+    try { const w = frame.contentWindow; if (w && w.document && w.location.href !== 'about:blank') { eng.win = w; eng.mode = 'full'; } } catch (e) {}
+    if (eng.mode === 'full') {
+      hookGameRaf(eng.win);
+      try { eng.win.document.addEventListener('keydown', onKey, true); } catch (e) {}
+      tlog('ok', 'Connected to the game page (same site). FPS cap, real game FPS and game mods are on.');
+    } else {
+      tlog('warn', 'Game is on another site, so the browser blocks the launcher from reading it. Colour, clarity and resolution still work. FPS cap, real game FPS and game mods need the launcher hosted on the game\u2019s site.');
+    }
+    applyGfx();
+    runMods();
+    renderTermStatus();
+  }
+  function engineDetach() {
+    clearMods();
+    eng.win = null; eng.mode = 'off'; eng.gameFps = null;
+    applyScale(1);
+  }
+
+  // Same site only: wrap the game page's requestAnimationFrame at runtime to
+  // count real frames and apply the FPS cap. The game's files are untouched;
+  // a reload or Restart puts the original back.
+  function hookGameRaf(w) {
+    if (w.__rrHooked) return;
+    const orig = w.requestAnimationFrame.bind(w);
+    w.__rrHooked = true;
+    gCount = 0; gLastT = 0; gDecT = -1; gAllow = true; gLast = 0;
+    const wrapped = function (cb) {
+      return orig(function (t) {
+        if (t !== gDecT) {                 // decide once per display frame
+          gDecT = t;
+          const cap = S.gfx.fpsMax;
+          if (cap > 0) {
+            const iv = 1000 / cap, el = t - gLast;
+            gAllow = el >= iv * 0.85;
+            if (gAllow) { let rem = el % iv; if (rem > iv * 0.5) rem -= iv; gLast = el > iv * 2 ? t : t - rem; }
+          } else { gAllow = true; gLast = t; }
+          if (gAllow) { gCount++; if (gLastT) eng.frameMs = t - gLastT; gLastT = t; }
+        }
+        if (!gAllow) { wrapped(cb); return; }
+        cb(t);
+      });
+    };
+    w.requestAnimationFrame = wrapped;
+  }
+
+  // Launcher loop: ~60 updates a second (the browser's display rate).
+  let dCount = 0, dLast = 0, secT = 0, lastFrameT = 0;
+  function engTick(t) {
+    eng.loop = requestAnimationFrame(engTick);
+    dCount++;
+    const dt = lastFrameT ? t - lastFrameT : 16.7; lastFrameT = t;
+    if (eng.mode !== 'full') eng.frameMs = dt;
+    if (!secT) secT = t;
+    if (t - secT >= 500) {
+      const span = (t - secT) / 1000;
+      eng.dispFps = dCount / span; dCount = 0;
+      if (eng.mode === 'full') { eng.gameFps = gCount / span; gCount = 0; }
+      secT = t;
+      onFpsSample(t);
+    }
+    for (const [id, fns] of eng.hooks) for (const fn of fns) { try { fn(t, dt); } catch (e) { tlog('err', `[${modName(id)}] ${e.message}`); fns.delete(fn); } }
+    renderTermStatus();
+    void dLast;
+  }
+  function onFpsSample(t) {
+    const fps = eng.mode === 'full' ? eng.gameFps : eng.dispFps;
+    const fm = $('#fpsMeter');
+    if (running && S.settings.showFps) { fm.hidden = false; fm.textContent = `${Math.round(fps)} FPS${eng.mode === 'full' ? '' : ' (display)'} \u00b7 ${Math.round(curScale * 100)}%`; }
+    else fm.hidden = true;
+    if (running && Math.abs(fps - eng.lastLogFps) >= 3 && t - eng.lastLogT > 1000) {
+      tlog('fps', `${eng.mode === 'full' ? 'game' : 'display'} FPS ${fps.toFixed(1)} (${eng.frameMs.toFixed(1)} ms/frame)`);
+      eng.lastLogFps = fps; eng.lastLogT = t;
+    }
+    // Auto resolution (needs real game FPS)
+    const g = S.gfx;
+    if (running && g.autoRes && eng.mode === 'full' && eng.gameFps != null && t - eng.lastAuto > 2000) {
+      const max = g.renderScale / 100, capLimited = g.fpsMax > 0 && eng.gameFps >= g.fpsMax - 2;
+      let next = curScale;
+      if (eng.gameFps < g.fpsMin - 2 && curScale > 0.5) next = curScale - 0.1;
+      else if (eng.gameFps > g.fpsMin + 12 && !capLimited && curScale < max) next = Math.min(max, curScale + 0.05);
+      else if (capLimited && curScale < max && eng.gameFps > g.fpsMin + 5) next = Math.min(max, curScale + 0.05);
+      if (next !== curScale) { applyScale(next); eng.lastAuto = t; tlog('quality', `auto resolution ${Math.round(curScale * 100)}% (game FPS ${eng.gameFps.toFixed(0)}, target ${g.fpsMin})`); }
+    }
+  }
+  function startEngine() { if (!eng.loop) { secT = 0; lastFrameT = 0; eng.loop = requestAnimationFrame(engTick); } }
+  function stopEngineIfIdle() { if (!running && !termVisible() && eng.hooks.size === 0 && eng.loop) { cancelAnimationFrame(eng.loop); eng.loop = 0; } }
+
+  /* ---------- Terminal ---------- */
+  const TLOG = [];
+  const termHist = []; let histAt = -1;
+  const pad2 = (n, l = 2) => String(n).padStart(l, '0');
+  const stamp = () => { const d = new Date(); return `${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}.${pad2(d.getMilliseconds(), 3)}`; };
+  function tlog(kind, text) {
+    const e = { t: stamp(), kind, text: String(text) };
+    TLOG.push(e); if (TLOG.length > 600) TLOG.shift();
+    $$('.term-log').forEach((box) => {
+      const stick = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+      box.appendChild(logNode(e));
+      while (box.childNodes.length > 600) box.removeChild(box.firstChild);
+      if (stick) box.scrollTop = box.scrollHeight;
+    });
+  }
+  function logNode(e) { const d = document.createElement('div'); d.className = `tl tl-${e.kind}`; d.textContent = `${e.t}  ${e.text}`; return d; }
+  const termVisible = () => $$('.term').some((el) => el.offsetParent !== null);
+  function termHtml(id) {
+    return `<div class="term" id="${id}">
+      <div class="term-status" data-tstatus></div>
+      <div class="term-log"></div>
+      <div class="term-row"><span class="term-prompt">&gt;</span><input class="term-in" spellcheck="false" autocomplete="off" placeholder="Type a command, like: preset warm, fps 30, res 75, help"></div>
+    </div>`;
+  }
+  function mountTerm(root) {
+    $$('.term-log', root).forEach((box) => { box.innerHTML = ''; TLOG.forEach((e) => box.appendChild(logNode(e))); box.scrollTop = box.scrollHeight; });
+    startEngine(); renderTermStatus();
+  }
+  function renderTermStatus() {
+    const els = $$('[data-tstatus]'); if (!els.length) return;
+    const g = S.gfx;
+    const fps = eng.mode === 'full' && eng.gameFps != null ? `game ${eng.gameFps.toFixed(1)} FPS` : `display ${eng.dispFps.toFixed(1)} FPS`;
+    let px = '';
+    try { px = ` ${Math.round(frame.clientWidth * (window.devicePixelRatio || 1))}x${Math.round(frame.clientHeight * (window.devicePixelRatio || 1))}`; } catch (e) {}
+    const txt = `${running ? 'RUNNING' : 'IDLE'} | ${fps} | ${eng.frameMs.toFixed(2)} ms | cap ${g.fpsMax || 'off'} | res ${Math.round(curScale * 100)}%${running ? px : ''}${g.autoRes ? ' auto' : ''} | preset ${presetLabel()} | B${g.brightness} C${g.contrast} S${g.saturation} T${g.temperature} clarity ${g.clarity} | mode ${eng.mode} | mods ${activeMods().length}`;
+    for (const el of els) if (el.textContent !== txt) el.textContent = txt;
+  }
+  const fmtVal = (v) => {
+    if (v === undefined) return 'undefined';
+    if (typeof v === 'function') return `[function ${v.name || ''}]`;
+    if (v && typeof v === 'object') { try { return JSON.stringify(v, null, 1).slice(0, 2000); } catch (e) { return String(v); } }
+    return String(v);
+  };
+  const SHORT = {
+    help: () => [
+      'Commands (or type any JavaScript; the rr object is ready to use):',
+      '  preset <auto|normal|vibrant|cool|warm>   colour preset',
+      '  brightness|contrast|saturation <0-200>  temperature <-100..100>  hue <deg>',
+      '  clarity <0-100>   shadow <0-100>   res <40-100>   autores on|off   target <fps>',
+      '  fps <n|0>   FPS cap (same site only)       status   reset   clear',
+      '  mods   mod on <id>   mod off <id>   restart   game <js>  (run JS in the game page, same site only)',
+      'JS examples:  rr.set("contrast", 120)   rr.preset("cool")   rr.onFrame(t => {...})   rr.game.document.title'
+    ].join('\n'),
+    preset: (a) => { setGfx('preset', a[0] || 'auto'); return `preset ${presetLabel()}`; },
+    fps: (a) => { const v = setGfx('fpsMax', a[0] || 0, true); tlog('set', `fpsMax = ${v || 'unlimited'}`); return eng.mode === 'full' || !running ? '' : 'Note: the FPS cap only works when the launcher is on the game\u2019s site.'; },
+    res: (a) => { setGfx('renderScale', a[0] || 100); return ''; },
+    autores: (a) => { setGfx('autoRes', a[0] || 'on'); return ''; },
+    target: (a) => { setGfx('fpsMin', a[0] || 30); return ''; },
+    shadow: (a) => { setGfx('shadowDark', a[0] || 50); return ''; },
+    temp: (a) => { setGfx('temperature', a[0] || 0); return ''; },
+    status: () => fmtVal(rr.status()),
+    reset: () => { rr.reset(); return 'Graphics reset to defaults.'; },
+    clear: () => { TLOG.length = 0; $$('.term-log').forEach((b) => { b.innerHTML = ''; }); return ''; },
+    mods: () => allMods().map((m) => `${isOn(m) ? '[on] ' : '[off]'} ${m.id}  ${m.name}  (${m.target}, ${m.type})`).join('\n') || 'No mods yet.',
+    mod: (a) => { const m = findMod(a[1]); if (!m) throw new Error(`No mod "${a[1]}"`); setModOn(m, a[0] === 'on'); return `${m.name} ${a[0] === 'on' ? 'on' : 'off'}`; },
+    restart: () => { if (!running) return 'No game running.'; restartGame(); return 'Restarting game.'; },
+    game: (a, raw) => { if (eng.mode !== 'full') throw new Error('Game page is on another site, so the browser blocks running code in it.'); return fmtVal(eng.win.eval(raw.replace(/^\s*game\s+/, ''))); }
+  };
+  ['brightness', 'contrast', 'saturation', 'hue', 'clarity', 'temperature'].forEach((k) => { SHORT[k] = (a) => { setGfx(k, a[0] ?? DEFAULTS.gfx[k]); return ''; }; });
+  async function runCommand(raw) {
+    const line = raw.trim(); if (!line) return;
+    termHist.push(line); histAt = termHist.length;
+    tlog('cmd', `> ${line}`);
+    const parts = line.split(/\s+/), cmd = parts[0].toLowerCase();
+    try {
+      if (SHORT[cmd] && !/[().=;"'`]/.test(parts[0])) { const out = SHORT[cmd](parts.slice(1), line); if (out) tlog('out', out); return; }
+      let fn;
+      try { fn = new Function('rr', 'game', `return (async () => (${line}))()`); }
+      catch (e) { fn = new Function('rr', 'game', `return (async () => {${line}\n})()`); }
+      const v = await fn(rr, eng.win);
+      tlog('out', fmtVal(v));
+    } catch (e) { tlog('err', e && e.message ? e.message : String(e)); }
+  }
+
+  // Public launcher API used by the terminal and by mods
+  const rr = {
+    help: () => SHORT.help(),
+    status: () => ({ running: !!running, mode: eng.mode, gameFps: eng.gameFps == null ? null : +eng.gameFps.toFixed(1), displayFps: +eng.dispFps.toFixed(1), frameMs: +eng.frameMs.toFixed(2), resolution: Math.round(curScale * 100), gfx: { ...S.gfx }, mods: activeMods().map((m) => m.id) }),
+    set: (k, v) => setGfx(k, v),
+    get: (k) => k ? S.gfx[k] : { ...S.gfx },
+    preset: (p) => setGfx('preset', p),
+    fps: (n) => setGfx('fpsMax', n),
+    res: (n) => setGfx('renderScale', n),
+    reset: () => { Object.assign(S.gfx, DEFAULTS.gfx); save(); applyGfx(); syncGfxInputs(); tlog('set', 'graphics reset'); },
+    get game() { return eng.win; },
+    get mode() { return eng.mode; },
+    eval: (code) => { if (eng.mode !== 'full') throw new Error('Not available: game is on another site.'); return eng.win.eval(code); },
+    onFrame: (fn) => rrOnFrame('terminal', fn),
+    log: (...a) => tlog('out', a.map(fmtVal).join(' ')),
+    toast: (title, text) => toast(String(title).slice(0, 60), String(text || '').slice(0, 120)),
+    restart: () => restartGame(),
+    presets: PRESETS
+  };
+  function rrOnFrame(owner, fn) {
+    if (typeof fn !== 'function') throw new Error('onFrame needs a function');
+    if (!eng.hooks.has(owner)) eng.hooks.set(owner, new Set());
+    eng.hooks.get(owner).add(fn); startEngine();
+    return () => { const s = eng.hooks.get(owner); s && s.delete(fn); };
+  }
+  window.rr = rr; // also usable from the browser's own devtools console
+
+  /* =====================================================================
+     MODS
+     - My Mods: saved in this browser (localStorage), never in game files.
+     - Default Mods: files in the launcher's mods/ folder, listed in
+       DEFAULT_MOD_FILES. Write those files yourself.
+     - Mods only run in memory while the game is open. Restarting or
+       "Reset to original" reloads the game with no mods.
+     Mod header (first lines of the code):
+       // @name   My Mod
+       // @target launcher | game    (game = runs inside the game page, same site only)
+       // @type   js | css
+     ===================================================================== */
+  const MODS_KEY = 'rrLauncher.mods.v1';
+  let userMods = [];
+  try { userMods = JSON.parse(localStorage.getItem(MODS_KEY)) || []; } catch (e) { userMods = []; }
+  const saveMods = () => { try { localStorage.setItem(MODS_KEY, JSON.stringify(userMods)); } catch (e) { toast('Could not save mods', 'Browser storage is full or blocked.'); } };
+  const defaultMods = () => { const seen = new Set(loadedDefaultMods.map((m) => m.id)); return loadedDefaultMods.concat((Array.isArray(window.RR_DEFAULT_MODS) ? window.RR_DEFAULT_MODS : []).filter((m) => !seen.has(m.id))).map((m, i) => ({
+    id: 'default:' + (m.id || 'mod' + i), name: m.name || m.id || 'Default mod ' + (i + 1), description: m.description || '',
+    target: m.target === 'game' ? 'game' : 'launcher', type: m.type === 'css' ? 'css' : 'js', code: String(m.code || ''), builtIn: true
+  })); };
+  const allMods = () => defaultMods().concat(userMods);
+  const findMod = (id) => allMods().find((m) => m.id === id);
+  const modName = (id) => { const m = findMod(id); return m ? m.name : id; };
+  const isOn = (m) => !!S.modsOn[m.id];
+  const activeMods = () => allMods().filter(isOn);
+  function parseHeader(code, fallbackName) {
+    const get = (k) => { const r = new RegExp(`@${k}\\s+([^\\n*]+)`); const x = r.exec(code); return x ? x[1].trim() : ''; };
+    const type = /^(css)$/i.test(get('type')) ? 'css' : /^(js|javascript)$/i.test(get('type')) ? 'js' : null;
+    return { name: get('name') || fallbackName, target: /^game$/i.test(get('target')) ? 'game' : 'launcher', type };
+  }
+  const newId = () => 'mod-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+
+  function runMods() {
+    clearMods(false);
+    if (!running) return;
+    for (const m of activeMods()) runMod(m);
+  }
+  function runMod(m) {
+    try {
+      if (m.target === 'game' && eng.mode !== 'full') { tlog('warn', `[${m.name}] skipped: game mods need the launcher on the game\u2019s site.`); return false; }
+      if (m.type === 'css') {
+        const doc = m.target === 'game' ? eng.win.document : document;
+        const st = doc.createElement('style'); st.dataset.rrMod = m.id; st.textContent = m.target === 'launcher' ? scopeLauncherCss(m.code) : m.code;
+        (doc.head || doc.documentElement).appendChild(st); eng.styles.push(st);
+      } else {
+        const api = Object.assign(Object.create(rr), { onFrame: (fn) => rrOnFrame(m.id, fn), log: (...a) => tlog('out', `[${m.name}] ` + a.map(fmtVal).join(' ')), mod: { id: m.id, name: m.name } });
+        if (m.target === 'game') new eng.win.Function('rr', 'game', m.code)(api, eng.win);
+        else new Function('rr', 'game', m.code)(api, eng.win);
+      }
+      tlog('ok', `[${m.name}] loaded (${m.target}, ${m.type})`);
+      return true;
+    } catch (e) { tlog('err', `[${m.name}] ${e.message}`); return false; }
+  }
+  // Launcher CSS mods only style the game screen area, so they can't break the launcher UI.
+  const scopeLauncherCss = (css) => css.replace(/(^|})\s*([^{}@]+)\{/g, (all, b, sel) => `${b} ${sel.split(',').map((s) => s.trim().startsWith('#runner') ? s.trim() : '#runner ' + s.trim()).join(', ')} {`);
+  function clearMods() {
+    for (const st of eng.styles) { try { st.remove(); } catch (e) {} }
+    eng.styles = [];
+    for (const k of Array.from(eng.hooks.keys())) if (k !== 'terminal') eng.hooks.delete(k);
+    $$('[data-rr-mod-el]').forEach((el) => el.remove());
+  }
+  function setModOn(m, on) {
+    if (on) S.modsOn[m.id] = true; else delete S.modsOn[m.id];
+    save();
+    tlog('set', `mod ${m.name} ${on ? 'on' : 'off'}`);
+    if (running) {
+      if (on) runMod(m);
+      else if (m.target === 'game') { tlog('info', 'Restarting the game so it is back to original without that mod.'); restartGame(); }
+      else runMods();
+    }
+    if (['mods'].includes(current.view)) refresh();
+  }
+  function restartGame() {
+    if (!running) return;
+    flushPlaytime(); overlay.hidden = true; overlay.classList.remove('tuning');
+    splash.classList.toggle('out', !S.settings.splash); setSplash(0.3);
+    clearMods(); eng.mode = 'off'; eng.win = null;
+    frame.dataset.minUntil = String(Date.now() + 800);
+    frame.src = 'about:blank';
+    setTimeout(() => { if (running) frame.src = running.url; }, 30);
+    S.lastPlayed[running.id] = Date.now();
+  }
+  function resetToOriginal() {
+    S.modsOn = {};
+    Object.assign(S.gfx, DEFAULTS.gfx);
+    save(); applyGfx(); syncGfxInputs();
+    tlog('set', 'Reset to original: all mods off (default and yours), graphics back to defaults.');
+    if (running) restartGame();
+    toast('Back to original', 'All mods are off. Your saved mods are kept.');
+  }
+  function checkCode(code, type) {
+    try {
+      if (type === 'css') { if (window.CSSStyleSheet && CSSStyleSheet.prototype.replaceSync) new CSSStyleSheet().replaceSync(code); return null; }
+      new Function('rr', 'game', code); return null;
+    } catch (e) { return e.message; }
+  }
+  function downloadText(name, text) {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  }
+  async function importModFiles(files) {
+    let n = 0;
+    for (const f of files) {
+      const text = await f.text();
+      const base = f.name.replace(/\.(js|css|json|txt)$/i, '');
+      let list = [];
+      if (/\.json$/i.test(f.name)) { try { const j = JSON.parse(text); list = Array.isArray(j) ? j : [j]; } catch (e) { toast('Could not import', `${f.name} is not valid JSON.`); continue; } }
+      else { const h = parseHeader(text, base); list = [{ name: h.name, target: h.target, type: h.type || (/\.css$/i.test(f.name) ? 'css' : 'js'), code: text }]; }
+      for (const m of list) {
+        if (!m || typeof m.code !== 'string') continue;
+        userMods.push({ id: newId(), name: String(m.name || base).slice(0, 60), target: m.target === 'game' ? 'game' : 'launcher', type: m.type === 'css' ? 'css' : 'js', code: m.code, updated: Date.now() });
+        n++;
+      }
+    }
+    saveMods();
+    if (n) { toast('Mods imported', `${n} added to My Mods (off until you turn them on).`); tlog('ok', `imported ${n} mod(s)`); }
+    refresh();
+  }
+
+  /* ---------- Mod IDE state ---------- */
+  const ide = { id: null, name: 'New Mod', target: 'launcher', type: 'js', code: '// @name   New Mod\n// @target launcher\n// @type   js\n\nrr.log("Hello from my mod");\n', readonly: false, dirty: false };
+  function ideOpen(m) {
+    Object.assign(ide, { id: m.id, name: m.name, target: m.target, type: m.type, code: m.code, readonly: !!m.builtIn, dirty: false });
+    current.modTab = 'editor'; refresh();
+  }
+  function ideNew() { Object.assign(ide, { id: null, name: 'New Mod', target: 'launcher', type: 'js', code: '// @name   New Mod\n// @target launcher\n// @type   js\n\nrr.log("Hello from my mod");\n', readonly: false, dirty: true }); current.modTab = 'editor'; refresh(); }
+  function ideSave() {
+    if (ide.readonly) { toast('Default mods are read-only', 'Use Duplicate to make an editable copy.'); return null; }
+    const err = checkCode(ide.code, ide.type);
+    if (err) tlog('warn', `Saved with an error: ${err}`);
+    let m = userMods.find((x) => x.id === ide.id);
+    if (!m) { m = { id: newId() }; userMods.push(m); ide.id = m.id; }
+    Object.assign(m, { name: (ide.name || 'Untitled mod').slice(0, 60), target: ide.target, type: ide.type, code: ide.code, updated: Date.now() });
+    saveMods(); ide.dirty = false;
+    toast('Mod saved', m.name); tlog('ok', `saved ${m.name}`);
+    return m;
+  }
+  function gutterText(code) { const n = code.split('\n').length; let s = ''; for (let i = 1; i <= n; i++) s += i + '\n'; return s; }
+  function modRow(m) {
+    return `<div class="mod-row">
+      <label class="switch"><input type="checkbox" data-modon="${esc(m.id)}" ${isOn(m) ? 'checked' : ''}><i></i></label>
+      <div class="mod-meta"><div class="mod-name">${esc(m.name)}</div><div class="mod-sub">${m.target === 'game' ? 'Runs in the game page (same site only)' : 'Runs in the launcher'} \u00b7 ${m.type.toUpperCase()}${m.description ? ' \u00b7 ' + esc(m.description) : ''}</div></div>
+      <button class="btn btn-ghost btn-sm" data-modact="open" data-mid="${esc(m.id)}">${m.builtIn ? 'View' : 'Edit'}</button>
+      <button class="btn btn-ghost btn-sm" data-modact="export" data-mid="${esc(m.id)}">Export</button>
+      ${m.builtIn ? `<button class="btn btn-ghost btn-sm" data-modact="dup" data-mid="${esc(m.id)}">Duplicate</button>` : `<button class="btn btn-danger btn-sm" data-modact="remove" data-mid="${esc(m.id)}">Remove</button>`}
+    </div>`;
+  }
+  function modsView() {
+    const tab = current.modTab || 'my mods';
+    const tabs = ['my mods', 'default mods', 'editor', 'terminal'];
+    let body = '';
+    if (tab === 'my mods') {
+      body = `<div class="mod-tools">
+          <button class="btn btn-primary btn-sm" data-modact="new">New mod</button>
+          <button class="btn btn-ghost btn-sm" data-modact="import">Import mod files</button>
+          <button class="btn btn-ghost btn-sm" data-modact="exportall">Export all</button>
+          <span class="grow"></span>
+          <button class="btn btn-ghost btn-sm" data-modact="resetorig">Reset to original</button>
+          <button class="btn btn-danger btn-sm" data-modact="deleteall">Delete all my mods</button></div>
+        <div class="f-d mod-note">Saved in this browser only, never written into the game. Mods run in memory while the game is open; turning off a game mod restarts the game clean.</div>
+        ${userMods.length ? userMods.map(modRow).join('') : '<div class="empty">No mods yet. Make one with New mod, or import a .js, .css or .json file.</div>'}`;
+    } else if (tab === 'default mods') {
+      const d = defaultMods();
+      body = `<div class="f-d mod-note">These ship with the launcher as files in the <b>mods/</b> folder (listed in DEFAULT_MOD_FILES in launcher.js), not in browser storage. Edit those files to add or change them. They are off until you turn them on.</div>
+        ${d.length ? d.map(modRow).join('') : '<div class="empty">No default mods found. Add files to the mods/ folder and list them in DEFAULT_MOD_FILES.</div>'}`;
+    } else if (tab === 'editor') {
+      body = `<div class="ide">
+        <div class="ide-bar">
+          <input class="inp ide-name" data-ide="name" value="${esc(ide.name)}" ${ide.readonly ? 'disabled' : ''} placeholder="Mod name">
+          <select class="sel" data-ide="target" ${ide.readonly ? 'disabled' : ''}><option value="launcher" ${ide.target === 'launcher' ? 'selected' : ''}>Launcher</option><option value="game" ${ide.target === 'game' ? 'selected' : ''}>Game page</option></select>
+          <select class="sel" data-ide="type" ${ide.readonly ? 'disabled' : ''}><option value="js" ${ide.type === 'js' ? 'selected' : ''}>JavaScript</option><option value="css" ${ide.type === 'css' ? 'selected' : ''}>CSS</option></select>
+          <span class="grow"></span>
+          <button class="btn btn-ghost btn-sm" data-modact="new">New</button>
+          ${ide.readonly ? `<button class="btn btn-ghost btn-sm" data-modact="dup" data-mid="${esc(ide.id)}">Duplicate</button>` : '<button class="btn btn-primary btn-sm" data-modact="save">Save</button>'}
+          <button class="btn btn-ghost btn-sm" data-modact="check">Check</button>
+          <button class="btn btn-ghost btn-sm" data-modact="test">Run now</button>
+          <button class="btn btn-ghost btn-sm" data-modact="saveplay">${ide.readonly ? 'Play with mod' : 'Save &amp; play'}</button>
+        </div>
+        <div class="ide-edit"><pre class="ide-gutter" id="ideGutter">${gutterText(ide.code)}</pre><textarea class="ide-code" id="ideCode" spellcheck="false" ${ide.readonly ? 'readonly' : ''}>${esc(ide.code)}</textarea></div>
+        <div class="ide-foot"><span id="ideState">${ide.readonly ? 'Default mod (read-only)' : ide.dirty ? 'Unsaved changes' : 'Saved'}</span><span>Ctrl+S save \u00b7 Tab indents \u00b7 rr.help() lists commands</span></div>
+        ${termHtml('termIde')}
+      </div>`;
+    } else {
+      body = `<div class="f-d mod-note">Live readout updates about 60 times a second (the screen's refresh rate). Each setting, FPS and quality change is logged with a millisecond timestamp.</div>${termHtml('termMain')}`;
+    }
+    return `<div class="h-page">Mods &amp; Dev</div>
+      <div class="tabs pad-tabs">${tabs.map((t) => `<button class="tab ${tab === t ? 'on' : ''}" data-modtab="${t}">${t}</button>`).join('')}</div>
+      <div class="pad mods-body">${body}</div>`;
+  }
+
+
+
+  /* ---------- Default mods shipped with the launcher (mods/ folder) ----------
+     Add your own files to mods/ and list them here. They are read-only in
+     the launcher and off until turned on in Mods & Dev > default mods. */
+  const DEFAULT_MOD_FILES = [
+    'mods/example-fps-logger.js',
+    'mods/example-crosshair.js',
+    'mods/example-game-title.js'
+  ];
+  const loadedDefaultMods = [];
+  async function loadDefaultMods() {
+    for (const f of DEFAULT_MOD_FILES) {
+      try {
+        const res = await fetch(f, { cache: 'no-store' });
+        if (!res.ok) { tlog('warn', `Default mod not found: ${f}`); continue; }
+        const code = await res.text();
+        const h = parseHeader(code, f.replace(/^.*\//, '').replace(/\.(js|css)$/i, ''));
+        const d = /@desc\s+([^\n*]+)/.exec(code);
+        loadedDefaultMods.push({ id: f.replace(/^.*\//, '').replace(/\.(js|css)$/i, ''), name: h.name, description: d ? d[1].trim() : '', target: h.target, type: h.type || (/\.css$/i.test(f) ? 'css' : 'js'), code });
+      } catch (e) { /* opened as a local file or offline: uses the built-in copy if there is one */ }
+    }
+    if (current.view === 'mods') refresh();
+  }
+
+  function launchOptions(g) {
+    const id = rootId(g);
+    return `
+      <div class="f-row"><div class="f-l"><div class="f-t">Game location (URL or path)</div>
+        <div class="f-d">Relative path like <b>index.html</b> or <b>game/index.html</b>, or a full URL like https://realismroleplay.vercel.app</div></div>
+        <div class="f-inline"><input class="inp" data-url="${id}" value="${esc(S.settings.urls[id] || '')}" placeholder="${esc(defaultUrl(game(id)))}"></div></div>
+      <div class="f-row"><div class="f-l"><div class="f-t">Run a local .html file</div>
+        <div class="f-d">For quick tests of a single-file build. Files it loads by relative path (scripts, textures) will not resolve, so use a URL for full builds.</div></div>
+        <button class="btn btn-ghost btn-sm" data-act="pick" data-id="${id}">${sessionFiles[id] ? 'Change file' : 'Choose file'}</button></div>`;
+  }
+
+  function tile(g) {
+    const st = !g.playable ? 'Coming soon' : downloads[rootId(g)] ? 'Installing' : isInstalled(g) ? 'Ready to play' : 'Not installed';
+    return `<div class="tile" data-open="${g.id}">
+      <canvas data-art data-game="${g.id}"></canvas>
+      ${g.playable && isInstalled(g) ? `<button class="t-play" data-act="play" data-id="${g.id}">${PLAY_ICON}</button>` : ''}
+      <div class="t-info"><div class="game-logo sm">${g.logo}</div><div class="t-state ${isInstalled(g) && g.playable ? 'ok' : ''}">${st}</div></div>
+    </div>`;
+  }
+
+  /* ---------- Router ---------- */
+  function render() {
+    const main = $('#main');
+    const keep = main.scrollTop;
+    main.innerHTML = `<div class="view">${VIEWS[current.view](current.param)}</div>`;
+    main.scrollTop = current._keepScroll ? keep : 0;
+    current._keepScroll = false;
+    renderSidebar();
+    paintAll(main);
+    if (current.view === 'mods') { mountTerm(main); const ta = $('#ideCode'); if (ta) syncGutter(ta); }
+    stopEngineIfIdle();
+  }
+  function go(view, param = null) {
+    if (view === 'game' && param !== current.param) current.tab = 'overview';
+    current.view = view; current.param = param;
+    render();
+  }
+  const refresh = () => { current._keepScroll = true; render(); };
+
+  // Lightweight progress updates without repainting art every tick
+  function tickUI() {
+    if (['game', 'downloads', 'store', 'home', 'library'].includes(current.view)) refresh(); else renderSidebar();
+  }
+
+  /* ---------- Install / verify ---------- */
+  function install(id) {
+    const rid = rootId(game(id));
+    if (downloads[rid] || S.installed[rid]) return;
+    downloads[rid] = { p: 0, status: 'downloading', speed: 0 };
+    toast('Download started', game(rid).title);
+    tickUI();
+    const iv = setInterval(() => {
+      const d = downloads[rid];
+      if (!d) return clearInterval(iv);
+      if (d.status === 'downloading') {
+        d.speed = 18 + Math.random() * 24;
+        d.p = Math.min(100, d.p + 4 + Math.random() * 7);
+        if (d.p >= 100) { d.status = 'verifying'; clearInterval(iv); verify(rid, true); }
+        tickUI();
+      }
+    }, 300);
+  }
+
+  async function verify(rid, fromInstall) {
+    const g = game(rid);
+    if (!fromInstall) { downloads[rid] = { p: 100, status: 'verifying', speed: 0 }; tickUI(); }
+    const ok = await reachable(gameUrl(g));
+    await new Promise((r) => setTimeout(r, 700));
+    delete downloads[rid];
+    if (ok) {
+      S.installed[rid] = true; save();
+      toast(fromInstall ? 'Ready to play' : 'Files verified', g.title);
+    } else {
+      S.installed[rid] = true; save();
+      toast('Could not reach the game', 'Check the game location in Launch Options.');
+    }
+    tickUI();
+  }
+
+  async function reachable(url) {
+    if (!url) return false;
+    if (url.startsWith('blob:') || location.protocol === 'file:') return true; // can't check from file://
+    try {
+      const abs = new URL(url, location.href);
+      const same = abs.origin === location.origin;
+      const res = await fetch(abs.href, same ? { method: 'GET', cache: 'no-store' } : { mode: 'no-cors', cache: 'no-store' });
+      return same ? res.ok : true;
+    } catch (e) { return false; }
+  }
+
+  /* ---------- Launch / runner ---------- */
+  const runner = $('#runner'), frame = $('#gameFrame'), splash = $('#runnerSplash'), overlay = $('#overlay');
+  let splashIv = null, loadTimeout = null, saveIv = null;
+
+  function launch(id) {
+    const g = game(id);
+    if (!g || !g.playable) return;
+    if (!isInstalled(g)) return install(id);
+    const url = gameUrl(g);
+    if (!url) return toast('No game location set', 'Add one in Launch Options.');
+    S.lastPlayed[g.id] = Date.now(); save();
+
+    const mode = S.settings.launchMode;
+    if (mode === 'window') { window.open(url, '_blank'); toast('Launched in a new tab', g.title); return refresh(); }
+    if (mode === 'replace') { location.href = url; return; }
+
+    running = { id: g.id, start: Date.now(), url };
+    preconnect(url);
+    runner.hidden = false;
+    document.body.classList.toggle('playing', !!S.settings.hideWhilePlaying);
+    requestWakeLock();
+    applyScale(S.gfx.renderScale / 100);
+    applyGfx();
+    startEngine();
+    tlog('info', `Launching ${g.title} (${url})`);
+    $('#fpsMeter').hidden = true;
+    overlay.hidden = true;
+    if (S.settings.fullscreen && !document.fullscreenElement && runner.requestFullscreen) runner.requestFullscreen().catch(() => {});
+
+    // splash
+    $('#splashLogo').innerHTML = `${g.logo}<small>${esc(g.logoSub)}</small>`;
+    $('.splash-art', splash).dataset.game = g.id;
+    $('#splashTip').textContent = g.tips.length ? 'TIP: ' + g.tips[Math.floor(Math.random() * g.tips.length)] : '';
+    $('#splashStatus').textContent = 'Launching…';
+    setSplash(0);
+    splash.classList.toggle('out', !S.settings.splash);
+    paintArt($('.splash-art', splash));
+    let fake = 0;
+    clearInterval(splashIv);
+    splashIv = setInterval(() => { fake = Math.min(90, fake + Math.random() * 8); setSplash(fake / 100); }, 200);
+    clearTimeout(loadTimeout);
+    loadTimeout = setTimeout(() => { $('#splashStatus').textContent = 'Still loading… slow connection?'; }, 15000);
+
+    frame.dataset.minUntil = String(Date.now() + 1500);
+    frame.src = url;
+    clearInterval(saveIv);
+    saveIv = setInterval(flushPlaytime, 60000);
+    refresh();
+  }
+
+  function setSplash(v) { $('#splashFill').style.width = Math.round(v * 100) + '%'; }
+  function hideSplash() {
+    clearInterval(splashIv); clearTimeout(loadTimeout);
+    setSplash(1); $('#splashStatus').textContent = 'Ready';
+    const wait = Math.max(0, (+frame.dataset.minUntil || 0) - Date.now());
+    setTimeout(() => { splash.classList.add('out'); try { frame.focus(); } catch (e) {} }, wait);
+  }
+
+  frame.addEventListener('load', () => {
+    if (!running || frame.src === 'about:blank') return;
+    hideSplash();
+    const g = game(running.id);
+    try { frame.contentWindow.postMessage({ type: 'launcher:hello', username: S.settings.username, gameId: rootId(g), version: g.version }, '*'); } catch (e) {}
+    engineAttach();   // same site: connect to the running game page (memory only, game files untouched)
+  });
+
+  function flushPlaytime() {
+    if (!running) return;
+    const rid = rootId(game(running.id));
+    const now = Date.now();
+    S.playtime[rid] = (S.playtime[rid] || 0) + (now - running.start);
+    running.start = now;
+    save();
+  }
+
+  function exitGame() {
+    if (!running) return;
+    flushPlaytime();
+    clearInterval(saveIv); clearInterval(splashIv); clearTimeout(loadTimeout);
+    const g = game(running.id);
+    running = null;
+    engineDetach();
+    frame.src = 'about:blank';
+    document.body.classList.remove('playing');
+    releaseWakeLock();
+    $('#fpsMeter').hidden = true;
+    overlay.hidden = true;
+    runner.hidden = true;
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    toast('Session ended', `${g.title} · ${fmtTime(S.playtime[rootId(g)])} total`);
+    tlog('info', `Session ended: ${g.title}`);
+    refresh();
+  }
+
+  function toggleOverlay(force) {
+    if (!running) return;
+    const show = force !== undefined ? force : overlay.hidden;
+    overlay.hidden = !show;
+    if (show) {
+      try { frame.contentWindow.document.exitPointerLock && frame.contentWindow.document.exitPointerLock(); } catch (e) {}
+      const g = game(running.id);
+      $('#ovTitle').textContent = g.title;
+      $('#ovSub').textContent = `Session: ${fmtTime(Date.now() - running.start + 1)} · ${S.settings.username}`;
+      refreshOverlayGfx();
+    } else { overlay.classList.remove('tuning'); try { frame.focus(); } catch (e) {} }
+  }
+  function refreshOverlayGfx() {
+    const box = $('#ovGfx');
+    if (!box || box.hidden) return;
+    box.innerHTML = `<div class="ov-sec">Picture</div>${gfxPicture()}<div class="ov-sec">Performance</div>${gfxPerf()}
+      <button class="btn btn-primary btn-sm wide" data-act="autoopt">Auto-optimize for this device</button>`;
+  }
+
+  overlay.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-ov]');
+    if (!b) { if (e.target === overlay) toggleOverlay(false); return; }
+    const a = b.dataset.ov;
+    if (a === 'resume') toggleOverlay(false);
+    if (a === 'exit') exitGame();
+    if (a === 'restart') restartGame();
+    if (a === 'fullscreen') { document.fullscreenElement ? document.exitFullscreen() : runner.requestFullscreen && runner.requestFullscreen(); }
+    if (a === 'newtab') { window.open(running.url, '_blank'); }
+    if (a === 'graphics' || a === 'terminal') {
+      const box = $(a === 'graphics' ? '#ovGfx' : '#ovTerm');
+      box.hidden = !box.hidden; b.classList.toggle('on', !box.hidden);
+      overlay.classList.toggle('tuning', !$('#ovGfx').hidden || !$('#ovTerm').hidden);
+      if (a === 'graphics') refreshOverlayGfx();
+      else if (!box.hidden) { if (!box.firstChild) box.innerHTML = termHtml('termOv'); mountTerm(box); const inp = $('.term-in', box); inp && inp.focus(); }
+    }
+  });
+  $('#runnerHandle').addEventListener('click', () => toggleOverlay());
+
+  function onKey(e) {
+    if (!running) return;
+    if (e.key === 'Home' || e.key === 'F9') { e.preventDefault(); e.stopPropagation(); toggleOverlay(); }
+    else if (e.key === 'Escape' && !overlay.hidden) { e.preventDefault(); toggleOverlay(false); }
+  }
+  window.addEventListener('keydown', onKey, true);
+
+  // Messages from the game
+  window.addEventListener('message', (e) => {
+    const m = e.data;
+    if (!m || typeof m !== 'object' || typeof m.type !== 'string' || !m.type.startsWith('launcher:')) return;
+    if (!running || e.source !== frame.contentWindow) return;
+    switch (m.type) {
+      case 'launcher:ready': hideSplash(); break;
+      case 'launcher:progress': clearInterval(splashIv); setSplash(Math.max(0, Math.min(1, +m.value || 0))); if (m.text) $('#splashStatus').textContent = String(m.text).slice(0, 60); break;
+      case 'launcher:toast': toast(String(m.title || '').slice(0, 60), String(m.text || '').slice(0, 120)); break;
+      case 'launcher:overlay': toggleOverlay(true); break;
+      case 'launcher:exit': exitGame(); break;
+    }
+  });
+
+  window.addEventListener('beforeunload', flushPlaytime);
+
+  /* ---------- Tab performance helpers ---------- */
+  let wakeLock = null;
+  async function requestWakeLock() {
+    if (!S.settings.wakeLock || !navigator.wakeLock) return;
+    try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { wakeLock = null; }
+  }
+  function releaseWakeLock() { try { wakeLock && wakeLock.release(); } catch (e) {} wakeLock = null; }
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && running) requestWakeLock(); });
+  function preconnect(url) {
+    try {
+      const o = new URL(url, location.href).origin;
+      if (o === location.origin || $(`link[data-pc="${o}"]`)) return;
+      const l = document.createElement('link'); l.rel = 'preconnect'; l.href = o; l.dataset.pc = o; document.head.appendChild(l);
+    } catch (e) {}
+  }
+
+  /* ---------- Mods & Dev actions ---------- */
+  function refreshPresetChips() { $$('[data-preset]').forEach((b) => b.classList.toggle('on', b.dataset.preset === S.gfx.preset)); }
+  function syncGutter(ta) { const g = $('#ideGutter'); if (!g) return; const txt = gutterText(ta.value); if (g.textContent !== txt) g.textContent = txt; g.scrollTop = ta.scrollTop; }
+  function markDirty() { if (ide.readonly) return; ide.dirty = true; const st = $('#ideState'); if (st) st.textContent = 'Unsaved changes'; }
+  const modPick = document.createElement('input');
+  modPick.type = 'file'; modPick.multiple = true; modPick.accept = '.js,.css,.json,.txt'; modPick.hidden = true;
+  document.body.appendChild(modPick);
+  modPick.addEventListener('change', () => { if (modPick.files.length) importModFiles(Array.from(modPick.files)); modPick.value = ''; });
+  function modAction(a, mid) {
+    const m = mid ? findMod(mid) : null;
+    switch (a) {
+      case 'new': return ideNew();
+      case 'open': return m && ideOpen(m);
+      case 'import': return modPick.click();
+      case 'export': if (m) downloadText(`${m.name.replace(/[^\w-]+/g, '_')}.${m.type}`, m.code); return;
+      case 'exportall': downloadText('my-mods.json', JSON.stringify(userMods.map(({ name, target, type, code }) => ({ name, target, type, code })), null, 2)); return;
+      case 'dup': {
+        if (!m) return;
+        const c = { id: newId(), name: (m.name + ' (copy)').slice(0, 60), target: m.target, type: m.type, code: m.code, updated: Date.now() };
+        userMods.push(c); saveMods(); tlog('ok', `duplicated ${m.name}`); return ideOpen(c);
+      }
+      case 'remove':
+        if (!m || m.builtIn) return;
+        if (!confirm(`Remove the mod "${m.name}"?`)) return;
+        if (isOn(m)) setModOn(m, false);
+        userMods = userMods.filter((x) => x.id !== m.id); saveMods();
+        if (ide.id === m.id) Object.assign(ide, { id: null, dirty: false });
+        tlog('set', `removed ${m.name}`); return refresh();
+      case 'deleteall':
+        if (!userMods.length || !confirm('Delete all of your mods? Default mods stay.')) return;
+        userMods.forEach((x) => { delete S.modsOn[x.id]; }); userMods = []; saveMods(); save();
+        tlog('set', 'deleted all user mods'); if (running) restartGame(); return refresh();
+      case 'resetorig':
+        if (!confirm('Reset to original? All mods (default and yours) turn off, graphics go back to defaults and a running game restarts clean. Your saved mods are kept.')) return;
+        resetToOriginal(); return refresh();
+      case 'save': if (ideSave()) refresh(); return;
+      case 'check': { const err = checkCode(ide.code, ide.type); err ? tlog('err', `Check: ${err}`) : tlog('ok', 'Check: no syntax errors'); return; }
+      case 'test': {
+        if (!running) { tlog('warn', 'Start the game first, then Run now loads this code into it (in memory only).'); return; }
+        runMod({ id: ide.id || 'scratch', name: ide.name || 'Scratch', target: ide.target, type: ide.type, code: ide.code }); return;
+      }
+      case 'saveplay': {
+        let target = ide.readonly ? findMod(ide.id) : ideSave();
+        if (!target) return;
+        if (!isOn(target)) { S.modsOn[target.id] = true; save(); }
+        if (running) { restartGame(); } else launch(GAMES[0].id);
+        return;
+      }
+    }
+  }
+  // Terminal input and editor keys
+  document.addEventListener('keydown', (e) => {
+    const t = e.target;
+    if (t.classList && t.classList.contains('term-in')) {
+      if (e.key === 'Enter') { e.preventDefault(); const v = t.value; t.value = ''; runCommand(v); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (histAt > 0) histAt--; t.value = termHist[histAt] || ''; }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); if (histAt < termHist.length) histAt++; t.value = termHist[histAt] || ''; }
+      e.stopPropagation();
+      return;
+    }
+    if (t.id === 'ideCode') {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); if (ideSave()) { const st = $('#ideState'); if (st) st.textContent = 'Saved'; } return; }
+      if (e.key === 'Tab' && !ide.readonly) {
+        e.preventDefault();
+        const a = t.selectionStart, b = t.selectionEnd;
+        t.value = t.value.slice(0, a) + '  ' + t.value.slice(b);
+        t.selectionStart = t.selectionEnd = a + 2;
+        ide.code = t.value; syncGutter(t); markDirty();
+      }
+    }
+  });
+  document.addEventListener('scroll', (e) => { if (e.target && e.target.id === 'ideCode') syncGutter(e.target); }, true);
+
+  /* ---------- Global events ---------- */
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    const nav = t.closest('.nav-item'); if (nav) return go(nav.dataset.view);
+    const vg = t.closest('[data-view-go]'); if (vg) return go(vg.dataset.viewGo);
+    const pr = t.closest('[data-preset]'); if (pr) { setGfx('preset', pr.dataset.preset); if (current.view === 'settings') refresh(); refreshOverlayGfx(); return; }
+    const mt = t.closest('[data-modtab]'); if (mt) { current.modTab = mt.dataset.modtab; return refresh(); }
+    const ma = t.closest('[data-modact]'); if (ma) return modAction(ma.dataset.modact, ma.dataset.mid);
+
+    const act = t.closest('[data-act]');
+    if (act) {
+      e.stopPropagation();
+      const id = act.dataset.id;
+      switch (act.dataset.act) {
+        case 'play': return launch(id);
+        case 'install': return install(id);
+        case 'resume': runner.hidden = false; return toggleOverlay(false);
+        case 'verify': return verify(rootId(game(id)), false);
+        case 'uninstall':
+          if (confirm(`Uninstall ${game(id).title}? Play time is kept.`)) { delete S.installed[rootId(game(id))]; save(); toast('Uninstalled', game(id).title); refresh(); }
+          return;
+        case 'cancel': delete downloads[id]; toast('Download cancelled', game(id).title); return refresh();
+        case 'pick': pickFor = id; $('#filePick').value = ''; return $('#filePick').click();
+        case 'autoopt': autoOptimize(); return;
+        case 'devcheck': deviceCheck(); return;
+        case 'gfxreset': {
+          const keys = act.dataset.group === 'picture' ? ['preset', 'brightness', 'contrast', 'saturation', 'hue', 'temperature', 'clarity', 'shadowDark'] : ['fpsMin', 'fpsMax', 'autoRes', 'renderScale'];
+          keys.forEach((k) => { S.gfx[k] = DEFAULTS.gfx[k]; });
+          save(); applyGfx(); syncGfxInputs();
+          tlog('set', `reset ${act.dataset.group === 'picture' ? 'picture' : 'performance'} settings`);
+          if (current.view === 'settings') refresh();
+          refreshOverlayGfx();
+          return;
+        }
+        case 'reset':
+          if (confirm('Reset the launcher? This clears install state, play time and settings.')) { localStorage.removeItem(KEY); location.reload(); }
+          return;
+      }
+    }
+    const open = t.closest('[data-open]'); if (open) return go('game', open.dataset.open);
+    const tab = t.closest('[data-tab]'); if (tab) { current.tab = tab.dataset.tab; return refresh(); }
+    const f = t.closest('[data-filter]'); if (f) { current.filter = f.dataset.filter; return refresh(); }
+    const h = t.closest('[data-hero]'); if (h) { current.hero = +h.dataset.hero; startHero(); return refresh(); }
+    const ac = t.closest('[data-accent]'); if (ac) { S.settings.accent = ac.dataset.accent; save(); applyTheme(); return refresh(); }
+    if (t.closest('#sbDownload')) return go('downloads');
+    if (t.closest('#tbUser')) return go('settings');
+  });
+
+  document.addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.set) {
+      S.settings[t.dataset.set] = t.type === 'checkbox' ? t.checked : t.value.trim() || DEFAULTS.settings[t.dataset.set];
+      save(); applyTheme(); renderSidebar();
+      if (t.dataset.set === 'showFps' && !t.checked) $('#fpsMeter').hidden = true;
+    }
+    if (t.dataset.gfxsel) setGfx(t.dataset.gfxsel, +t.value);
+    if (t.dataset.gfxchk) setGfx(t.dataset.gfxchk, t.checked);
+    if (t.dataset.gfx) { setGfx(t.dataset.gfx, +t.value, true); tlog('set', `${t.dataset.gfx} = ${S.gfx[t.dataset.gfx]}`); if (current.view === 'settings') refreshPresetChips(); refreshOverlayGfx(); }
+    if (t.dataset.modon) { const m = findMod(t.dataset.modon); if (m) setModOn(m, t.checked); }
+    if (t.dataset.ide === 'target' || t.dataset.ide === 'type') { ide[t.dataset.ide] = t.value; markDirty(); }
+    if (t.dataset.url) {
+      const v = t.value.trim();
+      if (v) S.settings.urls[t.dataset.url] = v; else delete S.settings.urls[t.dataset.url];
+      save(); toast('Game location saved', v || 'Using default');
+    }
+  });
+
+  // Live slider updates (no full re-render, so dragging stays smooth)
+  let gfxRaf = 0;
+  document.addEventListener('input', (e) => {
+    const t = e.target;
+    if (t.id === 'ideCode') { ide.code = t.value; syncGutter(t); markDirty(); return; }
+    if (t.dataset && t.dataset.ide === 'name') { ide.name = t.value; markDirty(); return; }
+    if (!t.dataset || !t.dataset.gfx) return;
+    const k = t.dataset.gfx, v = +t.value;
+    if (k in PRESETS.normal && S.gfx.preset !== 'custom' && S.gfx[k] !== v) S.gfx.preset = 'custom';
+    S.gfx[k] = v;
+    syncGfxInputs();
+    if (!gfxRaf) gfxRaf = requestAnimationFrame(() => { gfxRaf = 0; applyGfx(); });
+  });
+
+  let pickFor = null;
+  $('#filePick').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file || !pickFor) return;
+    if (sessionFiles[pickFor]) URL.revokeObjectURL(sessionFiles[pickFor]);
+    sessionFiles[pickFor] = URL.createObjectURL(file);
+    S.installed[pickFor] = true; save();
+    toast('Local file loaded', file.name);
+    refresh();
+  });
+
+  let st; $('#search').addEventListener('input', () => {
+    clearTimeout(st);
+    st = setTimeout(() => { if (current.view !== 'library') go('library'); else refresh(); }, 150);
+  });
+
+  $('#btnFull').addEventListener('click', () => {
+    document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen && document.documentElement.requestFullscreen();
+  });
+
+  function startHero() {
+    clearInterval(heroTimer);
+    heroTimer = setInterval(() => {
+      if (current.view !== 'home' || running || S.settings.reducedMotion) return;
+      current.hero++; refresh();
+    }, 9000);
+  }
+
+  /* ---------- Boot ---------- */
+  applyTheme();
+  applyGfx();
+  go('home');
+  startHero();
+  loadDefaultMods();
+  tlog('info', 'Launcher ready. Type help in the terminal.');
+})();
+
+</script>
+</body>
+</html>

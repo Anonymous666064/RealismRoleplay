@@ -1,0 +1,5 @@
+{
+  "outputDirectory": ".",
+  "installCommand": "echo skip install",
+  "buildCommand": "echo Using the prebuilt build/sketchbook.min.js"
+}

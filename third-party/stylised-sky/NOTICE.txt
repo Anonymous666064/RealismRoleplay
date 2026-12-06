@@ -1,0 +1,9 @@
+RealismRoleplay [AC] sky port
+
+src/ts/world/RealismStylisedSky.ts is ported from Patch "stylised-sky" (MIT, (c) 2026 Patch):
+  src/stylised-sky.js (palette, weather table, noise bake, cloud lighting, stars, moon, sun, applyToLights)
+  src/moods.js (dusk mood: the golden-hour start)
+  src/app.js (ACES exposure 0.88 for the sky, light / fog wiring)
+Its sky model derives from Eanpa Sky by SkyeShark (MIT, (c) 2026 SkyeShark).
+See LICENSE (Patch) and LICENSE-eanpa-sky.txt (Eanpa Sky) in this folder; CREDITS.txt is the original credits file.
+Rewritten for three.js r113 classic GLSL (no TSL / WebGPU). No textures, models or sounds from either project are used.
